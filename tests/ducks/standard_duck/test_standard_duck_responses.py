@@ -35,7 +35,6 @@ from evaluation.standard_duck.types import (
     EvaluationCase,
     EvaluationRun,
 )
-from evaluation.grading import evaluate_criteria
 from src.utils.config_loader import load_configuration
 
 
@@ -102,19 +101,3 @@ async def test_prompt_response(
             evaluation_failure_message(result),
             pytrace=False,
         )
-
-
-# Resolve production prompt files, model, and reasoning settings without changing shared defaults.
-@pytest.mark.skip(reason="Function signatures only; implementation pending.")
-@pytest.mark.anyio
-@pytest.mark.parametrize("expected_agent", [])
-async def test_agent_configuration(standard_duck, evaluation, expected_agent):
-    ...
-
-
-# Evaluate a production agent turn against fixed history and the selected case's tutoring criteria.
-@pytest.mark.skip(reason="Function signatures only; implementation pending.")
-@pytest.mark.anyio
-@pytest.mark.prompt_eval
-async def test_response(standard_duck, evaluation, run_stage, standard_case):
-    ...
