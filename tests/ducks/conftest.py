@@ -1,82 +1,29 @@
-from __future__ import annotations
-
-from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import TYPE_CHECKING
+"""Production duck construction; scenarios and assertions stay in duck suites."""
 
 import pytest
 
-from tests.drivers.application import build_duck, open_environment
-from tests.drivers.application import run_conversation as execute_conversation
-from tests.drivers.application import run_stage as execute_stage
-from evaluation.experiment import load_inputs, validate_collection
-from evaluation.results import record_pytest_outcome
+from tests.drivers.fixtures import (
+    application_config, model_responses, provider_client, test_app,
+)
 
-if TYPE_CHECKING:
-    from src.duck_protocols import DuckConversation
-    from src.workflows.standard_duck.standard_duck_workflow import StandardDuckWorkflow
-    from src.workflows.stats_duck.stats_duck_workflow import StatsDuckWorkflow
+from tests.drivers.application import build_duck
+from tests.ducks.stats_duck.fixtures import stats_duck
 
 
-# Parametrize Standard cases using standard_duck.cases.load_cases before collection completes.
-def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
-    ...
-
-
-# Delegate verification of the collected case IDs to the experiment plan validator.
-def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    ...
-
-
-# Forward selected pytest phase outcomes to the harness evidence recorder.
-def pytest_runtest_logreport(report: pytest.TestReport) -> None:
-    ...
-
-
-# Use asyncio for the application's asynchronous tests.
 @pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
+def standard_duck(test_app):
+    return build_duck(test_app, "standard-rubber-duck")
 
 
-# Supply controlled model responses for offline tests without enabling live calls.
+@pytest.fixture(params=["standard_duck", "stats_duck"])
+def duck(request):
+    return request.getfixturevalue(request.param)
+
+
 @pytest.fixture
-def scripted_responses() -> list[dict]:
-    ...
-
-
-# Enter the shared test environment with resolved inputs and yield its per-test services.
-@pytest.fixture
-async def evaluation(request, tmp_path, scripted_responses) -> AsyncIterator[dict]:
-    ...
-
-
-# Use the shared application driver to build Standard Duck with this test's overrides.
-@pytest.fixture
-def standard_duck(evaluation) -> StandardDuckWorkflow:
-    ...
-
-
-# Stage known Stats data and use the shared application driver to build its production workflow.
-@pytest.fixture
-def stats_duck(evaluation, tmp_path) -> StatsDuckWorkflow:
-    ...
-
-
-# Select an existing Standard or Stats fixture for shared application journey tests.
-@pytest.fixture
-def duck(request) -> DuckConversation:
-    ...
-
-
-# Bind this test's environment to the shared stage executor.
-@pytest.fixture
-def run_stage(evaluation) -> Callable[..., Awaitable[object]]:
-    ...
-
-
-# Bind this test's environment to the shared application conversation executor.
-@pytest.fixture
-def run_conversation(
-    evaluation,
-) -> Callable[[DuckConversation, list[str]], Awaitable[list[dict]]]:
-    ...
+def reply_script(duck):
+    if duck.name == "stats-duck":
+        from tests.ducks.stats_duck.fakes import dataset_responses
+        return dataset_responses
+    from tests.drivers.provider import response
+    return lambda usage=True: [response("Here is the response.", usage=usage)]

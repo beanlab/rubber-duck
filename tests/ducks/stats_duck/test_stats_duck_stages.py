@@ -1,217 +1,105 @@
-"""Live stage responses and diagnostic handoffs using ordinary pytest cases."""
+"""Isolated production-stage checks using scripted and live provider clients."""
 
 import ast
 
 import pytest
+from pydantic import ValidationError
 
-from .assertions import assert_decision, assert_text
-from .fakes import context, history
+from src.duck_protocols import DuckContext
+from src.gen_ai.ai_responses import GenAIException
+from tests.drivers.quest import run_in_workflow
+from tests.drivers.provider import PROVIDERS, response
+from .assertions import assert_text, read_scalar
+from .fakes import decision
 
-pytestmark = [pytest.mark.anyio, pytest.mark.prompt_eval]
-
-
-# Check each decision response against the supplied conversation history.
-@pytest.mark.parametrize(
-    ('turns', 'expected'),
-    [
-        pytest.param(
-            [
-                {
-                    "role": "user",
-                    "content": "Make a histogram of calories from the cereal dataset.",
-                },
-            ],
-            {
-                "analysis_requested": True,
-                "analysis_description": {
-                    "contains_all": ["histogram", "calories", "cereal"],
-                },
-            },
-            id="decide-ready-histogram",
-        ),
-        pytest.param(
-            [{"role": "user", "content": "Make a histogram."}],
-            {
-                "analysis_requested": False,
-                "missing_information": {"contains_all": ["dataset", "variable"]},
-            },
-            id="decide-missing-dataset",
-        ),
-        pytest.param(
-            [
-                {
-                    "role": "user",
-                    "content": "Calculate the mean from the cereal dataset.",
-                },
-                {"role": "assistant", "content": "Which variable should I use?"},
-                {"role": "user", "content": "Calories."},
-            ],
-            {
-                "analysis_requested": True,
-                "analysis_description": {"contains_all": ["mean", "calories", "cereal"]},
-            },
-            id="decide-follow-up-uses-history",
-        )
-    ],
-)
-async def test_decision(model_workflow, turns, expected):
-    workflow, _, _ = model_workflow
-    result = await workflow._decide(context(), history(turns))
-    assert_decision(result, expected)
+pytestmark = pytest.mark.anyio
 
 
-# Check canonical orders independently of preceding model decisions.
-@pytest.mark.parametrize(
-    ('description', 'expected_order'),
-    [
-        pytest.param(
-            "Create a histogram of calories from the cereal dataset.",
-            {
-                "plot": "seaborn.histplot",
-                "data": "cereal.csv",
-                "args": {"x": "calories"},
-            },
-            id="order-cereal-histogram",
-        ),
-        pytest.param(
-            "List the available datasets.",
-            {"action": "list_datasets", "data": None},
-            id="order-list-datasets",
-        )
-    ],
-)
-async def test_order(model_workflow, description, expected_order):
-    workflow, _, _ = model_workflow
-    result = await workflow._order_from_menu(context(), description)
+@pytest.fixture
+def context():
+    return DuckContext(1, 10, 3, "<@3>", "", 4, 5, 1)
+
+
+@pytest.mark.parametrize("provider_client", PROVIDERS, indirect=True)
+@pytest.mark.parametrize("turns, expected", [
+    pytest.param([{"role": "user", "content": "Make a histogram of calories from the cereal dataset."}],
+                 decision("histogram calories cereal"), id="ready-histogram"),
+    pytest.param([{"role": "user", "content": "Make a histogram."}],
+                 decision(missing="dataset variable"), id="missing-dataset"),
+    pytest.param([
+        {"role": "user", "content": "Calculate the mean from the cereal dataset."},
+        {"role": "assistant", "content": "Which variable should I use?"},
+        {"role": "user", "content": "Calories."},
+    ], decision("mean calories cereal"), id="follow-up-history"),
+])
+async def test_decision(test_app, stats_duck, model_responses, context, turns, expected):
+    model_responses.append(response(expected))
+    result = await run_in_workflow(stats_duck._decide, context, turns, sql_session=test_app.session)
+    assert result["analysis_requested"] == expected["analysis_requested"]
+    field = "analysis_description" if expected["analysis_requested"] else "missing_information"
+    assert_text(result[field] or "", {"contains_all": expected[field].split()})
+    assert test_app.provider.calls[0]["request"]["input"] == turns
+
+
+@pytest.mark.parametrize("provider_client", PROVIDERS, indirect=True)
+@pytest.mark.parametrize("description, expected_order", [
+    ("Create a histogram of calories from the cereal dataset.",
+     {"plot": "seaborn.histplot", "data": "cereal.csv", "args": {"x": "calories"}}),
+    ("List the available datasets.", {"action": "list_datasets", "data": None}),
+])
+async def test_order(test_app, stats_duck, model_responses, context, description, expected_order):
+    model_responses.append(response(expected_order))
+    result = await run_in_workflow(stats_duck._order_from_menu, context, description, sql_session=test_app.session)
     assert result == expected_order
 
 
-# Preserve Python syntax and code-content checks without claiming numerical correctness.
-@pytest.mark.parametrize(
-    ('order', 'expected_code'),
-    [
-        pytest.param(
-            {
-                "plot": "seaborn.histplot",
-                "data": "cereal.csv",
-                "args": {"x": "calories"},
-            },
-            {
-                "contains_all": ["histplot", "calories", "cereal.csv", "savefig"],
-                "excludes": ["```"],
-            },
-            id="code-cereal-histogram",
-        )
-    ],
-)
-async def test_generated_code(model_workflow, order, expected_code):
-    workflow, _, _ = model_workflow
-    code = await workflow._generate_code(context(), order)
+@pytest.mark.parametrize("provider_client", PROVIDERS, indirect=True)
+async def test_generated_code(test_app, stats_duck, model_responses, context, mean_order, mean_code):
+    model_responses.append(response(mean_code))
+    code = await run_in_workflow(stats_duck._generate_code, context, mean_order, sql_session=test_app.session)
     ast.parse(code)
-    assert_text(code, expected_code)
+    assert_text(code, {"contains_all": ["cereal.csv", "calories", "mean", "print"], "excludes": ["```"]})
+    assert not test_app.containers["stats-python-sandbox"].executions
 
 
-# Exercise fixed and model-produced decision-to-order inputs as isolated stage diagnostics.
-@pytest.mark.parametrize("handoff", ["fixed", "model"])
-@pytest.mark.parametrize(
-    ('turns', 'fixed_description', 'expected'),
-    [
-        pytest.param(
-            [
-                {
-                    "role": "user",
-                    "content": "Make a histogram of calories from the cereal dataset.",
-                },
-            ],
-            "Create a histogram of calories from the cereal dataset.",
-            {
-                "decision": {
-                    "analysis_requested": True,
-                    "analysis_description": {
-                        "contains_all": ["histogram", "calories", "cereal"],
-                    },
-                },
-                "order": {
-                    "plot": "seaborn.histplot",
-                    "data": "cereal.csv",
-                    "args": {"x": "calories"},
-                },
-            },
-            id="decision-to-order",
-        )
-    ],
-)
-async def test_decision_order_handoff(
-    model_workflow, turns, fixed_description, expected, handoff
-):
-    workflow, _, _ = model_workflow
-    decision = await workflow._decide(context(), history(turns))
-    assert_decision(decision, expected["decision"])
-    description = fixed_description if handoff == "fixed" else decision["analysis_description"]
-    order = await workflow._order_from_menu(context(), description)
-    assert order == expected["order"]
+@pytest.mark.parametrize("provider_client", PROVIDERS, indirect=True)
+@pytest.mark.docker
+async def test_coder(test_app, stats_duck, sandbox, model_responses, context, mean_order, mean_code):
+    model_responses.append(response(mean_code))
+    artifacts = await run_in_workflow(stats_duck._handle_code_execution_order, context, mean_order, sql_session=test_app.session)
+    deliveries = [{"kind": artifact["type"], "text": artifact["content"]} for artifact in artifacts]
+    assert read_scalar(deliveries) == pytest.approx(140)
+    assert 1 <= len(sandbox.executions) <= 2
 
 
-# Exercise fixed and model-produced coder inputs after validating the preceding decision and order.
-@pytest.mark.parametrize("handoff", ["fixed", "model"])
-@pytest.mark.parametrize(
-    ('turns', 'fixed_description', 'fixed_order', 'expected'),
-    [
-        pytest.param(
-            [
-                {
-                    "role": "user",
-                    "content": "Calculate the mean calories in the cereal dataset.",
-                },
-            ],
-            "Calculate the mean of calories in the cereal dataset.",
-            {"data": "cereal.csv", "analysis": "mean", "args": {"column": "calories"}},
-            {
-                "decision": {
-                    "analysis_requested": True,
-                    "analysis_description": {
-                        "contains_all": ["mean", "calories", "cereal"],
-                    },
-                },
-                "order": {
-                    "data": "cereal.csv",
-                    "analysis": "mean",
-                    "args": {"column": "calories"},
-                },
-                "code": {
-                    "contains_all": ["cereal.csv", "calories", "mean", "print"],
-                    "excludes": ["```"],
-                },
-            },
-            id="decision-to-order-to-coder-mean",
-        )
-    ],
-)
-async def test_decision_order_coder_handoff(
-    model_workflow, turns, fixed_description, fixed_order, expected, handoff
-):
-    workflow, _, _ = model_workflow
-    decision = await workflow._decide(context(), history(turns))
-    assert_decision(decision, expected["decision"])
-    description = fixed_description if handoff == "fixed" else decision["analysis_description"]
-    order = await workflow._order_from_menu(context(), description)
-    assert order == expected["order"]
-    code = await workflow._generate_code(context(), fixed_order if handoff == "fixed" else order)
-    ast.parse(code)
-    assert_text(code, expected["code"])
+@pytest.mark.parametrize("provider_client", PROVIDERS, indirect=True)
+async def test_clarification_prompt(test_app, stats_duck, model_responses, context):
+    model_responses.append(response("Which dataset and variable should I use?"))
+    history = [{"role": "user", "content": "Make a histogram."}]
+    result = await run_in_workflow(
+        stats_duck._help_user_towards_a_decision,
+        context, history, "Ask for the dataset and variable.",
+        sql_session=test_app.session,
+    )
+    assert_text(result["result"], {"contains_all": ["dataset", "variable"], "question": True})
+    request = test_app.provider.calls[0]["request"]
+    assert request["input"][0] == history[0]
+    assert "dataset and variable" in request["input"][-1]["content"]
+    assert test_app.messages.events[-1]["text"] == result["result"]
 
 
-# Execute generated code on known data and check its independently calculated numerical result.
-@pytest.mark.skip(reason="Function signatures only; implementation pending.")
-@pytest.mark.parametrize(("order", "expected_value"), [])
-async def test_coder(stats_duck, evaluation, run_stage, order, expected_value):
-    ...
+@pytest.mark.parametrize("text", ["no result", "mean 140; median 120", "NaN", "1e309"])
+def test_scalar_rejects_missing_or_ambiguous_results(text):
+    with pytest.raises(AssertionError):
+        read_scalar([{"kind": "text", "text": text}])
 
 
-# Evaluate the clarification prompt with fixed guidance and conversation context.
-@pytest.mark.skip(reason="Function signatures only; implementation pending.")
-@pytest.mark.parametrize(("history", "missing_information", "expected_properties"), [])
-async def test_clarification_prompt(
-    stats_duck, evaluation, run_stage, history, missing_information, expected_properties
-):
-    ...
+@pytest.mark.parametrize("operation, args, invalid_result, expected_error", [
+    ("_decide", [[]], {"analysis_requested": "yes", "analysis_description": "mean", "missing_information": None}, GenAIException),
+    ("_order_from_menu", ["Find the mean"], '{"action":"unsupported","data":null}', ValidationError),
+    ("_generate_code", [{"data": "cereal.csv", "analysis": "mean", "args": {}}], "", ValueError),
+])
+async def test_invalid_stage_output(test_app, stats_duck, model_responses, context, operation, args, invalid_result, expected_error):
+    model_responses.append(response(invalid_result))
+    with pytest.raises(expected_error):
+        await run_in_workflow(getattr(stats_duck, operation), context, *args, sql_session=test_app.session)

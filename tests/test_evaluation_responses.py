@@ -163,3 +163,49 @@ def test_generates_once_and_runs_each_configured_test(
 
     print_prompt_summary([result])
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("prompt_override", [False, True])
+async def test_standard_entrypoint_runs_judging_inside_quest(monkeypatch, tmp_path, prompt_override):
+    from collections import defaultdict
+    from contextlib import asynccontextmanager
+
+    import tests.ducks.standard_duck.test_standard_duck_responses as suite
+    from tests.evaluation_fakes import FakeJevClient
+    from src.utils.config_loader import load_configuration
+
+    application_config = load_configuration(str(Path(__file__).resolve().parents[1] / "production-config.yaml"))
+    settings = application_config["ducks"]["standard-rubber-duck"]["settings"]["agent"]
+    if prompt_override:
+        prompt = tmp_path / "candidate.md"
+        prompt.write_text("CONFIGURED PROMPT CANDIDATE")
+        settings["prompt_files"] = [str(prompt)]
+        settings["engine"] = "candidate-model"
+
+    tutor = FakeOpenAIClient()
+    tutor.ratings = defaultdict(lambda: "pass")
+    judge = FakeJevClient()
+
+    @asynccontextmanager
+    async def open_tutor(**_kwargs):
+        yield tutor
+
+    @asynccontextmanager
+    async def open_judge(**_kwargs):
+        yield judge
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fake")
+    monkeypatch.setenv("JEV_API_KEY", "fake")
+    monkeypatch.setattr(suite, "load_dotenv", lambda: None)
+    monkeypatch.setattr(suite, "AsyncOpenAI", open_tutor)
+    monkeypatch.setattr(suite, "AsyncTypeSafeClient", open_judge)
+    results = []
+    await suite.test_prompt_response(suite.SUITE.cases[0], results, application_config)
+    assert tutor.create_calls == 1
+    assert judge.models
+    assert len(tutor.parse_params) == 1
+    assert len(results) == 1 and results[0][1]["summary"]["passed"]
+    assert tutor.create_params["model"] == settings["engine"]
+    if prompt_override:
+        assert tutor.create_params["instructions"].strip() == "CONFIGURED PROMPT CANDIDATE"

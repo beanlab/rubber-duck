@@ -1,8 +1,8 @@
-import asyncio
 
 import pytest
 from pydantic import BaseModel
 
+from tests.drivers.quest import run_in_workflow
 from src.duck_protocols import DuckContext
 from src.gen_ai.gen_ai import AIClient, Agent, GenAIException
 from src.utils.protocols import ConversationComplete
@@ -81,7 +81,8 @@ def make_client(turns, tools=None):
     return client, lambda: count
 
 
-def test_response_complete_runs_all_tools():
+@pytest.mark.anyio
+async def test_response_complete_runs_all_tools():
     # response_complete=True ends the turn only after all tool calls in that turn run.
     calls = []
 
@@ -102,8 +103,8 @@ def test_response_complete_runs_all_tools():
         {"first": first, "finish": finish, "last": last},
     )
 
-    response, history, complete = asyncio.run(
-        client._run_agent(ctx(), make_agent("first", "finish", "last"), [])
+    response, history, complete = await run_in_workflow(
+        client._run_agent, ctx(), make_agent("first", "finish", "last"), []
     )
 
     assert calls == ["first", "finish", "last"]
@@ -117,7 +118,8 @@ def test_response_complete_runs_all_tools():
     ]
 
 
-def test_conversation_complete_runs_all_tools():
+@pytest.mark.anyio
+async def test_conversation_complete_runs_all_tools():
     # ConversationComplete ends the conversation only after all tool calls in that turn run.
     calls = []
 
@@ -138,8 +140,8 @@ def test_conversation_complete_runs_all_tools():
         {"first": first, "finish": finish, "last": last},
     )
 
-    response, history, complete = asyncio.run(
-        client._run_agent(ctx(), make_agent("first", "finish", "last"), [])
+    response, history, complete = await run_in_workflow(
+        client._run_agent, ctx(), make_agent("first", "finish", "last"), []
     )
 
     assert calls == ["first", "finish", "last"]
@@ -153,12 +155,13 @@ def test_conversation_complete_runs_all_tools():
     ]
 
 
-def test_message_ends_turn():
+@pytest.mark.anyio
+async def test_message_ends_turn():
     # a message output is treated as the only output for the turn and ends the turn.
     client, count = make_client([[msg("final response")]])
 
-    response, _history, complete = asyncio.run(
-        client._run_agent(ctx(), make_agent(), [])
+    response, _history, complete = await run_in_workflow(
+        client._run_agent, ctx(), make_agent(), []
     )
 
     assert count() == 1
@@ -166,12 +169,13 @@ def test_message_ends_turn():
     assert complete is False
 
 
-def test_output_format_is_validated():
+@pytest.mark.anyio
+async def test_output_format_is_validated():
     # supplied output_format validates message output and rejects invalid structured output.
     client, _ = make_client([[msg('{"answer": "validated"}')]])
 
-    response, _history, complete = asyncio.run(
-        client._run_agent(ctx(), make_agent(), [], output_format=Result)
+    response, _history, complete = await run_in_workflow(
+        client._run_agent, ctx(), make_agent(), [], output_format=Result
     )
 
     assert response == Result(answer="validated")
@@ -180,7 +184,7 @@ def test_output_format_is_validated():
     client, _ = make_client([[msg('{"wrong_field": "invalid"}')]])
 
     with pytest.raises(GenAIException) as error:
-        asyncio.run(client._run_agent(ctx(), make_agent(), [], output_format=Result))
+        await run_in_workflow(client._run_agent, ctx(), make_agent(), [], output_format=Result)
 
     assert error.value.web_mention == (
         "test-agent returned invalid structured output, expected Result"

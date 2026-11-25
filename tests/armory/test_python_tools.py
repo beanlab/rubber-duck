@@ -1,25 +1,6 @@
 import pandas as pd
-import sys
-import types
 import asyncio
 
-
-boto3_stub = types.ModuleType("boto3")
-boto3_stub.client = lambda *_args, **_kwargs: types.SimpleNamespace()
-sys.modules.setdefault("boto3", boto3_stub)
-
-botocore_stub = types.ModuleType("botocore")
-botocore_exceptions_stub = types.ModuleType("botocore.exceptions")
-
-
-class _ClientError(Exception):
-    pass
-
-
-botocore_exceptions_stub.ClientError = _ClientError
-botocore_stub.exceptions = botocore_exceptions_stub
-sys.modules.setdefault("botocore", botocore_stub)
-sys.modules.setdefault("botocore.exceptions", botocore_exceptions_stub)
 
 from src.armory.python_tools import _format_table_values, send_table
 

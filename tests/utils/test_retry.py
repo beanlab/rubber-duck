@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.drivers.quest import run_in_workflow
 from src.duck_protocols import DuckContext
 from src.gen_ai.gen_ai import AIClient
 from src.utils.protocols import ConversationComplete
@@ -50,7 +51,8 @@ def _ctx(thread_id=999) -> DuckContext:
     )
 
 
-def test_gen_ai_retries_discord_server_error():
+@pytest.mark.anyio
+async def test_gen_ai_retries_discord_server_error():
     os.environ.setdefault("OPENAI_API_KEY", "test-key")
 
     sent_messages = []
@@ -89,17 +91,16 @@ def test_gen_ai_retries_discord_server_error():
         responses=SimpleNamespace(create=_create)
     )
 
-    result = asyncio.run(
-        client._get_completion(
-            _ctx(),
-            prompt="prompt",
-            local_history=[],
-            context=[],
-            model="gpt-test",
-            tools=[],
-            tool_settings="auto",
-            output_format=None,
-        )
+    result = await run_in_workflow(
+        client._get_completion,
+        _ctx(),
+        prompt="prompt",
+        local_history=[],
+        context=[],
+        model="gpt-test",
+        tools=[],
+        tool_settings="auto",
+        output_format=None,
     )
 
     assert attempts["count"] == 2
@@ -107,7 +108,8 @@ def test_gen_ai_retries_discord_server_error():
     assert sent_messages == ["I hit a temporary connection issue with an upstream server. Retrying in 0 seconds..."]
 
 
-def test_registration_retries_discord_server_error_during_fetch_member():
+@pytest.mark.anyio
+async def test_registration_retries_discord_server_error_during_fetch_member():
     sent_messages = []
     fetch_attempts = {"count": 0}
 
@@ -165,14 +167,15 @@ def test_registration_retries_discord_server_error_during_fetch_member():
         retry_protocol={"max_retries": 2, "delay": 0, "backoff": 1},
     )
 
-    result = asyncio.run(registration.assign_roles(_ctx()))
+    result = await run_in_workflow(registration.assign_roles, _ctx())
 
     assert fetch_attempts["count"] == 2
     assert result == "Authenticated"
     assert sent_messages == ["Successfully gave you the following roles: Authenticated"]
 
 
-def test_registration_exhausted_discord_retry_notifies_user_and_ta(caplog):
+@pytest.mark.anyio
+async def test_registration_exhausted_discord_retry_notifies_user_and_ta(caplog):
     sent_messages = []
     fetch_attempts = {"count": 0}
 
@@ -221,9 +224,12 @@ def test_registration_exhausted_discord_retry_notifies_user_and_ta(caplog):
         retry_protocol={"max_retries": 2, "delay": 0, "backoff": 1},
     )
 
-    with caplog.at_level("WARNING"):
+    async def exhausted_registration():
         with pytest.raises(ConversationComplete):
-            asyncio.run(registration.assign_roles(ctx))
+            await registration.assign_roles(ctx)
+
+    with caplog.at_level("WARNING"):
+        await run_in_workflow(exhausted_registration)
 
     assert fetch_attempts["count"] == 3
     assert sent_messages == [

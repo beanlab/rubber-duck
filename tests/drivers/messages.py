@@ -1,38 +1,44 @@
-from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager
+"""In-memory implementation of the application's messaging interface."""
+
+from contextlib import asynccontextmanager
+from itertools import count
 
 
 class MemoryMessages:
-    # Connect an in-memory implementation of the existing messaging interface to recording.
-    def __init__(self, record: Callable[[dict], None]):
-        ...
+    def __init__(self):
+        self.events = []
+        self.ids = count(1000)
+        self.typing_channels = set()
 
-    # Create an isolated conversation thread identifier and record its parent channel.
-    async def create_thread(self, parent_channel_id: int, title: str) -> int:
-        ...
+    def record(self, kind, channel_id, **content):
+        message_id = next(self.ids)
+        self.events.append(dict(kind=kind, channel_id=channel_id, id=message_id, **content))
+        return message_id
 
-    # Record delivered text and return its message identifier.
-    async def send_text(self, channel_id: int, text: str) -> int:
-        ...
+    async def create_thread(self, parent_channel_id, title):
+        return self.record("thread", parent_channel_id, title=title)
 
-    # Preserve a delivered image's bytes, filename, and destination.
-    async def send_image(self, channel_id: int, filename: str, image_data: bytes) -> None:
-        ...
+    async def send_text(self, channel_id, text):
+        return self.record("text", channel_id, text=text)
 
-    # Preserve a delivered attachment's bytes, filename, and destination.
-    async def send_attachment(self, channel_id: int, filename: str, file_data: bytes) -> None:
-        ...
+    async def send_image(self, channel_id, filename, image_data):
+        self.record("image", channel_id, filename=filename, data=bytes(image_data))
 
-    # Preserve a delivered table's headers, rows, and destination.
-    async def send_table(
-        self, channel_id: int, header: list[str], rows: list[list[str]]
-    ) -> None:
-        ...
+    async def send_attachment(self, channel_id, filename, file_data):
+        self.record("attachment", channel_id, filename=filename, data=bytes(file_data))
 
-    # Record reactions without sending them through Discord.
-    async def add_reaction(self, channel_id: int, message_id: int, emoji: str) -> None:
-        ...
+    async def send_table(self, channel_id, header, rows):
+        self.record("table", channel_id, header=list(header), rows=[list(row) for row in rows])
 
-    # Provide the typing context manager expected by the production workflows.
-    def typing(self, channel_id: int) -> AbstractAsyncContextManager[None]:
-        ...
+    async def add_reaction(self, channel_id, message_id, emoji):
+        self.record("reaction", channel_id, message_id=message_id, emoji=emoji)
+
+    @asynccontextmanager
+    async def typing(self, channel_id):
+        self.typing_channels.add(channel_id)
+        self.record("typing_start", channel_id)
+        try:
+            yield
+        finally:
+            self.typing_channels.remove(channel_id)
+            self.record("typing_end", channel_id)

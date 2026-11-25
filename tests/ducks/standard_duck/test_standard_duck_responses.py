@@ -35,11 +35,10 @@ from evaluation.standard_duck.types import (
     EvaluationCase,
     EvaluationRun,
 )
-from src.utils.config_loader import load_configuration
+from tests.drivers.quest import run_in_workflow
 
 
 TEST_ROOT = Path(__file__).resolve().parent
-ROOT = TEST_ROOT.parents[2]
 SUITE = load_evaluation_suite(TEST_ROOT / "configs")
 
 
@@ -47,10 +46,6 @@ async def _send_message(*_args: object, **_kwargs: object) -> int:
     return 1
 
 
-application_config = load_configuration(str(ROOT / "production-config.yaml"))
-STANDARD_AGENT = build_agent(
-    application_config["ducks"]["standard-rubber-duck"]["settings"]["agent"]
-)
 STANDARD_ARMORY = Armory(_send_message)
 STANDARD_ARMORY.scrub_tools(TalkTool(_send_message))
 
@@ -65,6 +60,7 @@ def case_id(case: EvaluationCase) -> str:
 async def test_prompt_response(
     case: EvaluationCase,
     prompt_case_results: list[tuple[EvaluationCase, EvaluationRun]],
+    application_config: dict,
 ) -> None:
     """Generate one response and apply every configured evaluation test."""
     load_dotenv()
@@ -76,15 +72,19 @@ async def test_prompt_response(
         )
 
     config = case_configuration(SUITE.config, case)
+    agent = build_agent(
+        application_config["ducks"]["standard-rubber-duck"]["settings"]["agent"]
+    )
     async with (
         AsyncOpenAI(api_key=openai_key) as client,
         AsyncTypeSafeClient(api_key=jev_key) as jev_client,
     ):
-        result = await evaluate_next_response(
+        result = await run_in_workflow(
+            evaluate_next_response,
             client=client,
             config=config,
             transcript=case["transcript"],
-            agent=STANDARD_AGENT,
+            agent=agent,
             armory=STANDARD_ARMORY,
             jev_evaluator=CriterionDecisionEvaluator(
                 JevAPI(jev_client),

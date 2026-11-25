@@ -9,6 +9,7 @@ from evaluation.standard_duck.types import (
     RubberDuckTestConfig,
 )
 from tests.evaluation_fakes import FakeJevClient
+from tests.drivers.quest import run_in_workflow
 
 
 @pytest.mark.anyio
@@ -45,7 +46,8 @@ async def test_jev_selects_then_evaluates_only_selected_tests() -> None:
         JevAPI(client),
         model="jev-latest",
     )
-    result = await evaluator.evaluate(
+    result = await run_in_workflow(
+        evaluator.evaluate,
         context,
         tests,
         {"accuracy": "standard", "guidance": "case"},

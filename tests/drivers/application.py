@@ -1,71 +1,199 @@
-from __future__ import annotations
+"""Drive production application components with real Quest and disposable SQL."""
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+import asyncio
 from contextlib import asynccontextmanager
+from copy import deepcopy
+from dataclasses import dataclass, field
+from importlib import import_module
 from pathlib import Path
-from typing import TYPE_CHECKING
+import re
+import signal
 
-if TYPE_CHECKING:
-    from openai.types.responses import Response
+from quest import WorkflowManager
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
 
-    from src.duck_protocols import DuckConversation
+from src.conversation.threads import SetupConversationThread
+from src.duck_orchestrator import DuckOrchestrator
+from src.duck_protocols import DuckContext
+from src.gen_ai.ai_responses import ResponsesAPI
+from src.metrics.feedback_manager import FeedbackManager
+from src.rubber_duck_app import RubberDuckApp
+from src.storage.serializer import workflow_serializer
+from src.storage.sql_conversations import ConversationThreadModel, SQLConversationStore
+from src.storage.sql_metrics import SQLMetricsHandler
+from src.storage.sql_quest import QuestRecordBase, SqlBlobStorage, create_sql_manager
+from src.utils.persistent_queue import PersistentQueue
+from .messages import MemoryMessages
+from .provider import RecordedResponses
+
+STARTED = "*A new conversation has started.*"
+ENDED = "*This conversation has ended.*"
 
 
-class RecordedResponses:
-    # Observe the injected provider client's create operation without replacing the model loop.
-    def __init__(
-        self,
-        create_response: Callable[..., Awaitable[Response]],
-        record: Callable[[dict], None],
-    ):
-        ...
+@dataclass
+class ConversationResult:
+    context: DuckContext
+    workflow_id: str
+    turns: list[list[dict]] = field(default_factory=list)
+    calls: list[dict] = field(default_factory=list)
+    notices: list[dict] = field(default_factory=list)
 
-    # Record actual provider requests, raw responses, usage, and errors while forwarding unchanged.
-    async def create(self, **request) -> Response:
-        ...
+    @property
+    def deliveries(self):
+        return [event for turn in self.turns for event in turn]
+
+    @property
+    def successful_calls(self):
+        return [call for call in self.calls if "response" in call]
 
 
-# Open an isolated test environment and release only its owned resources on exit.
+@dataclass
+class Application:
+    config: dict
+    messages: MemoryMessages
+    provider: RecordedResponses
+    responses_api: ResponsesAPI
+    session: Session
+    metrics: SQLMetricsHandler
+    conversations: SQLConversationStore
+    feedback: FeedbackManager
+    manager: WorkflowManager
+    router: RubberDuckApp
+    ducks: dict
+    containers: dict
+
+    def message(self, channel_id, content, *, author_id=3):
+        return {
+            "guild_id": 1, "channel_id": channel_id, "channel_name": "test",
+            "author_id": author_id, "author_name": "student",
+            "author_mention": f"<@{author_id}>", "content": content,
+            "message_id": next(self.messages.ids), "files": [],
+        }
+
+
 @asynccontextmanager
-async def open_environment(
-    config: dict,
-    inputs: dict,
-    directory: Path,
-    *,
-    live: bool = False,
-    scripted_responses: list[dict] | None = None,
-) -> AsyncIterator[dict]:
-    ...
+async def open_environment(config, directory, *, client, containers=None):
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    config = deepcopy(config)
+    config["sql"] = {"db_type": "sqlite", "database": str(directory / "application.sqlite")}
+    engine = create_engine(f"sqlite:///{config['sql']['database']}")
+    previous_handler = signal.getsignal(signal.SIGINT)
+    try:
+        with Session(engine) as session:
+            messages = MemoryMessages()
+            provider = RecordedResponses(client)
+            api = ResponsesAPI(config["ai_completion_retry_protocol"], provider)
+            metrics = SQLMetricsHandler(session)
+            conversations = SQLConversationStore(session)
+            QuestRecordBase.metadata.create_all(session.connection())
+            with PersistentQueue("10", SqlBlobStorage("conversation-queues", session)) as review_queue:
+                feedback = FeedbackManager({10: review_queue})
+                ducks = {}
+                orchestrator = DuckOrchestrator(
+                    SetupConversationThread(messages.create_thread, messages.send_text, conversations),
+                    messages.send_text, messages.add_reaction, ducks,
+                    feedback.remember_conversation,
+                )
+                workflows = {"duck-orchestrator": orchestrator}
+                async with create_sql_manager(
+                    "test", workflows.__getitem__, session, serializer=workflow_serializer,
+                ) as manager:
+                    app = Application(
+                        config=config, messages=messages, provider=provider,
+                        responses_api=api, session=session, metrics=metrics,
+                        conversations=conversations, feedback=feedback, manager=manager,
+                        router=RubberDuckApp(99, {10: {"channel_id": 10, "timeout": 0.5}}, manager, conversations),
+                        ducks=ducks, containers=containers or {},
+                    )
+                    try:
+                        yield app
+                    finally:
+                        async with asyncio.timeout(10):
+                            for thread_id in session.scalars(select(ConversationThreadModel.thread_id)).all():
+                                if manager.has_workflow(str(thread_id)):
+                                    await orchestrator.stop_conversation(thread_id)
+                            # Let Quest's completion callbacks finish before disposing SQL.
+                            while manager.get_workflow_metrics():
+                                await asyncio.sleep(0)
+    finally:
+        signal.signal(signal.SIGINT, previous_handler)
+        engine.dispose()
 
 
-# Resolve allowed overrides and invoke the selected production duck builder.
-def build_duck(
-    environment: dict, name: str, *, dataset_dir: Path | None = None
-) -> DuckConversation:
-    ...
+def build_duck(app, name):
+    definition = app.config["ducks"][name]
+    module, function = definition["builder"].split(":")
+    duck = getattr(import_module(module), function)(
+        name, deepcopy(definition["settings"]), message_handler=app.messages,
+        metrics_handler=app.metrics, responses_api=app.responses_api,
+        containers=app.containers, sql_session=app.session,
+        tool_configs=app.config.get("tools", {}), feedback_manager=app.feedback,
+    )
+    app.ducks[10] = duck
+    return duck
 
 
-# Reject prompt comparisons when observed candidate settings are missing or mismatched.
-def verify_candidate(expected: dict, observed: dict) -> None:
-    ...
+def verify_candidate(expected, observed):
+    for name, value in expected.items():
+        if name not in observed or observed[name] != value:
+            raise AssertionError(f"Candidate {name}: expected {value!r}, observed {observed.get(name)!r}")
 
 
-# Execute and record one production stage within a real Quest context.
-async def run_stage(
-    environment: dict, operation: Callable[..., Awaitable[object]], *args, **kwargs
-) -> object:
-    ...
+async def wait_for_turn(app, workflow_id, *, after_event, timeout=120):
+    async with asyncio.timeout(timeout):
+        while True:
+            events = app.messages.events[after_event:]
+            errors = [event for event in events if event["kind"] == "text" and "😵 **Error code" in event["text"]]
+            if errors:
+                raise AssertionError(f"Application workflow failed: {errors}")
+            if not app.manager.has_workflow(workflow_id):
+                raise AssertionError("Conversation ended before becoming ready for another turn")
+            resources = await app.manager.get_resources(workflow_id, None)
+            if events and ("messages", None) in resources and not app.messages.typing_channels:
+                return [event for event in events if event["kind"] in {"text", "table", "image", "attachment"}]
+            await asyncio.sleep(0.001)
 
 
-# Collect a complete reply and confirm readiness before another user turn is sent.
-async def wait_for_turn(
-    environment: dict, workflow_id: str, *, after_event: int, timeout: float
-) -> list[dict]:
-    ...
+async def start_conversation(app, duck):
+    app.ducks[10] = duck
+    opener = app.message(10, "hello duck")
+    workflow_id = f"duck-10-{opener['message_id']}"
+    cursor = len(app.messages.events)
+    await app.router.route_message(opener)
+    await wait_for_turn(app, workflow_id, after_event=cursor)
+    mapping = app.conversations.get(1, 3, 10)
+    marker = next(event for event in app.messages.events[cursor:]
+                  if event.get("text") == STARTED)
+    result = ConversationResult(
+        DuckContext(1, 10, 3, "<@3>", opener["content"], marker["id"], mapping.thread_id, 0.5),
+        workflow_id,
+    )
+    return result
 
 
-# Drive the real router, Quest manager, and orchestrator with the supplied duck and user turns.
-async def run_conversation(
-    environment: dict, duck: DuckConversation, turns: list[str]
-) -> list[dict]:
-    ...
+async def send_turn(app, result, text):
+    cursor = len(app.messages.events)
+    call_cursor = len(app.provider.calls)
+    await app.router.route_message(app.message(result.context.thread_id, text))
+    deliveries = await wait_for_turn(app, result.workflow_id, after_event=cursor)
+    calls = app.provider.calls[call_cursor:]
+    notices = []
+    if any("error" in call for call in calls):
+        notices = [event for event in deliveries if event["kind"] == "text" and re.fullmatch(
+            r"I hit a temporary connection issue with an upstream server\. Retrying in \d+ seconds\.\.\.",
+            event["text"],
+        )]
+    result.notices.extend(notices)
+    deliveries = [event for event in deliveries if event not in notices]
+    result.turns.append(deliveries)
+    result.calls.extend(calls)
+    return deliveries
+
+
+async def run_conversation(app, duck, turns):
+    result = await start_conversation(app, duck)
+    for text in turns:
+        await send_turn(app, result, text)
+    return result
