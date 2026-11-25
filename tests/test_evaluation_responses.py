@@ -28,10 +28,10 @@ from evaluation.standard_duck.types import (
     RubberDuckTestConfig,
     TranscriptTurn,
 )
-from tests.evaluation.fakes import FakeOpenAIClient
+from tests.evaluation_fakes import FakeOpenAIClient
 
 
-PROMPT_CONFIG_DIRECTORY = Path(__file__).resolve().parents[1] / "ducks/standard_duck/configs"
+PROMPT_CONFIG_DIRECTORY = Path(__file__).resolve().parent / "ducks/standard_duck/configs"
 
 
 def test_openai_evaluator_reasons_before_returning_its_verdict() -> None:

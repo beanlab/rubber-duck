@@ -1,6 +1,6 @@
 import pytest
 
-from tests.workflows.messages import MemoryMessages
+from tests.drivers.messages import MemoryMessages
 
 pytestmark = pytest.mark.skip(reason="Function signatures only; implementation pending.")
 

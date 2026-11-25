@@ -5,9 +5,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.workflows.application import build_duck, open_environment
-from tests.workflows.application import run_conversation as execute_conversation
-from tests.workflows.application import run_stage as execute_stage
+from tests.drivers.application import build_duck, open_environment
+from tests.drivers.application import run_conversation as execute_conversation
+from tests.drivers.application import run_stage as execute_stage
 from evaluation.experiment import load_inputs, validate_collection
 from evaluation.results import record_pytest_outcome
 

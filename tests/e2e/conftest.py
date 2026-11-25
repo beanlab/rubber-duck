@@ -9,8 +9,8 @@ import pytest
 from evaluation.results import UsageCollector
 from src.gen_ai.gen_ai import Agent
 from src.utils.config_loader import load_configuration
-from tests.workflows.discord import DISCORD_STARTUP_TIMEOUT, run_discord_application
-from .driver import TesterBot
+from tests.e2e.application import DISCORD_STARTUP_TIMEOUT, run_discord_application
+from .learner import TesterBot
 from .usage import conversation_cost_report
 
 DEFAULT_RUBBER_DUCK_CONFIG = Path(__file__).with_name("config.yaml")

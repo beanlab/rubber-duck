@@ -1,6 +1,6 @@
 import pytest
 
-from tests.workflows.application import (
+from tests.drivers.application import (
     RecordedResponses,
     build_duck,
     open_environment,

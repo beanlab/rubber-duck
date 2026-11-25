@@ -8,7 +8,7 @@ from evaluation.standard_duck.types import (
     EvaluatorContext,
     RubberDuckTestConfig,
 )
-from tests.evaluation.fakes import FakeJevClient
+from tests.evaluation_fakes import FakeJevClient
 
 
 @pytest.mark.anyio
