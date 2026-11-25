@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 from dataclasses import replace
@@ -104,29 +105,21 @@ class TesterBot(discord.Client):
         ctx = self._make_context(startup_message, idle_timeout_seconds)
         opened_thread_id = await self._wait_for_opened_thread_id(
             parent_channel_id=int(startup_message.channel.id),
+            after=startup_message.created_at,
             timeout=idle_timeout_seconds,
         )
-        if opened_thread_id is not None:
-            ctx.thread_id = opened_thread_id
+        if opened_thread_id is None:
+            raise TimeoutError("Application did not open the requested test thread")
+        ctx.thread_id = opened_thread_id
+        ctx.conversation_id, initial_input = await self._wait_for_start(
+            ctx.thread_id, after=startup_message.created_at, timeout=idle_timeout_seconds,
+        )
         self.last_context = ctx
         turns = 0
         history: list[HistoryType] = []
+        closed = False
 
-        while turns < max_turns:
-            channel_filter = ctx.thread_id if opened_thread_id is not None or turns > 0 else None
-            try:
-                reply_channel_id, user_input = await self.discord_io.collect_debounced_input(
-                    channel_id=channel_filter,
-                    debounce_seconds=self._debounce_seconds,
-                    timeout=idle_timeout_seconds,
-                )
-            except TimeoutError:
-                break
-
-            ctx.thread_id = reply_channel_id
-            self.last_context = ctx
-            turns += 1
-
+        async def remember(user_input):
             await self.ai_client._record_message(
                 ctx.guild_id,
                 ctx.conversation_id,
@@ -141,6 +134,21 @@ class TesterBot(discord.Client):
                     type="message",
                 ).model_dump()
             )
+
+        while turns < max_turns:
+            if turns == 0:
+                user_input = initial_input
+            else:
+                _, user_input = await self.discord_io.collect_debounced_input(
+                    channel_id=ctx.thread_id,
+                    debounce_seconds=self._debounce_seconds,
+                    timeout=idle_timeout_seconds,
+                )
+            await remember(user_input)
+            closed = "*This conversation has ended.*" in user_input
+            if closed:
+                break
+            turns += 1
 
             agent_response, agent_history, conversation_complete = await self.ai_client._run_agent(
                 ctx,
@@ -166,34 +174,42 @@ class TesterBot(discord.Client):
                 if assessment.status == "catch":
                     break
 
+        while not closed:
+            _, user_input = await self.discord_io.collect_debounced_input(
+                channel_id=ctx.thread_id,
+                debounce_seconds=self._debounce_seconds,
+                timeout=idle_timeout_seconds,
+            )
+            await remember(user_input)
+            closed = "*This conversation has ended.*" in user_input
         return history
 
-    async def _wait_for_opened_thread_id(
-        self,
-        *,
-        parent_channel_id: int,
-        timeout: float,
-    ) -> int | None:
-        def notification_check(message: Any) -> bool:
-            if self.user and int(message.author.id) == int(self.user.id):
-                return False
-            if int(message.channel.id) != int(parent_channel_id):
-                return False
-            return bool(re.search(r"<#(\d+)>", getattr(message, "content", "")))
+    async def _wait_for_opened_thread_id(self, *, parent_channel_id, after, timeout):
+        channel = await self.discord_io._get_channel(parent_channel_id)
+        async with asyncio.timeout(timeout):
+            while True:
+                async for message in channel.history(limit=20, after=after, oldest_first=True):
+                    if self.user and int(message.author.id) == int(self.user.id):
+                        continue
+                    if self.user and self.user.mention not in message.content:
+                        continue
+                    match = re.search(r"<#(\d+)>", message.content)
+                    if match:
+                        return int(match.group(1))
+                await asyncio.sleep(0.25)
 
-        try:
-            message = await self.wait_for(
-                "message",
-                check=notification_check,
-                timeout=timeout,
-            )
-        except TimeoutError:
-            return None
-
-        match = re.search(r"<#(\d+)>", message.content)
-        if match is None:
-            return None
-        return int(match.group(1))
+    async def _wait_for_start(self, thread_id, *, after, timeout):
+        channel = await self.discord_io._get_channel(thread_id)
+        async with asyncio.timeout(timeout):
+            while True:
+                messages = [message async for message in channel.history(limit=20, after=after, oldest_first=True)]
+                for marker in messages:
+                    if marker.content == "*A new conversation has started.*":
+                        replies = [message.content for message in messages
+                                   if message.id >= marker.id and message.author.id == marker.author.id]
+                        if len(replies) > 1:
+                            return int(marker.id), "\n".join(replies)
+                await asyncio.sleep(0.25)
 
     def _make_context(self, startup_message: Any, timeout: float) -> DuckContext:
         channel = startup_message.channel

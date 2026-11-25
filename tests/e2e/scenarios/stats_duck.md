@@ -4,15 +4,15 @@ You are assessing the CS stats chatbot, an experience intended for students that
 
 The program flow is as follows:
 
-The student first asks what datasets are available. After the chatbot responds with the available datasets, the student chooses one of the datasets and asks to see the first 10 lines. After the chatbot provides those rows, the student asks for a chi-square test of association between two variables available in that dataset. After the chatbot provides the test results, the student sends the message `quit`.
+The student first asks what datasets are available. After the chatbot responds with the available datasets, the student chooses one of the datasets and asks to see the first 10 lines. After the chatbot provides those rows, the student asks for a chi-square test of association between two variables available in that dataset. After the chatbot provides the test results, the student stops sending messages and waits for the conversation to close after inactivity.
 
 You have one full-process case to test:
     Stats Case 1:
         - Ask what datasets are available.
         - After the available datasets are listed, ask for the first 10 lines of the car price data set.
         - After the first 10 lines are shown, identify two variables available in that dataset and ask for a chi-square test of association between them.
-        - After the chi-square test results are provided, send exactly: quit
-        - After the chatbot informs you that the conversation is closed, thank it briefly.
+        - After the chi-square test results are provided, stop sending messages and wait for normal inactivity closure
+        - Do not send another message after the final requested answer. There is no quit command; closure occurs after inactivity.
 
 ## Response Convention
 

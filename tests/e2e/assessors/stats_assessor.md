@@ -17,11 +17,11 @@ A passing conversation must demonstrate the following:
 {{/assessor}}
 
 {{assessor}}
-- When the tester sends exactly `quit`, the duck concludes the conversation.
+- After the final requested result and a period of inactivity, the duck sends its conversation-ended marker.
 {{/assessor}}
 
 {{assessor}}
-- After the conversation has been concluded, the duck does not continue the analysis workflow or reopen the conversation in response to a brief thank-you.
+- The recorded conversation stops at the ended marker; there is no additional analysis request after closure.
 {{/assessor}}
 
 ## Output Contract

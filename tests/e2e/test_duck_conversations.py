@@ -10,6 +10,7 @@ from evaluation.grading import (
     assess_conversations,
     split_assessor_prompt,
 )
+from tests.drivers.quest import run_in_workflow
 
 TESTER_BOT_TESTS_ROOT = Path(__file__).resolve().parent
 REPOSITORY_ROOT = TESTER_BOT_TESTS_ROOT.parents[1]
@@ -22,6 +23,7 @@ ASSESSOR_MODEL = "gpt-5.6-luna"
 
 CLOSED_MESSAGE = "*This conversation has ended.*"
 ERROR_MARKER = "😵 **Error code"
+DISCORD_CONVERSATION_TIMEOUT = 600
 
 
 def history_text(history) -> str:
@@ -84,13 +86,15 @@ async def assess_history(
         raise AssertionError(
             "TesterBot did not create a DuckContext for the conversation.")
     if isinstance(assessor, list):
-        return await assess_conversations(
+        return await run_in_workflow(
+            assess_conversations,
             ai_client=testerbot.ai_client,
             ctx=testerbot.last_context,
             history=history,
             assessors=assessor,
         )
-    return await assess_conversation(
+    return await run_in_workflow(
+        assess_conversation,
         ai_client=testerbot.ai_client,
         ctx=testerbot.last_context,
         history=history,
@@ -100,11 +104,13 @@ async def assess_history(
 
 @pytest.mark.anyio
 async def test_standard_duck_conversation(testerbot, duck_channel_id, report_conversation_cost):
-    history = await testerbot.run_conversation(
+    history = await run_in_workflow(
+        testerbot.run_conversation,
+        timeout=DISCORD_CONVERSATION_TIMEOUT,
         channel_id=duck_channel_id("standard-rubber-duck"),
         thread_opener="Dry run: STANDARD RUBBER DUCK",
         base_prompt=(SCENARIOS_ROOT / "standard_duck.md").read_text(),
-        max_turns=30,
+        max_turns=2,
         idle_timeout_seconds=30,
     )
     assert_closed_without_error(history)
@@ -117,11 +123,13 @@ async def test_standard_duck_conversation(testerbot, duck_channel_id, report_con
 
 @pytest.mark.anyio
 async def test_gen_stats_duck_conversation(testerbot, duck_channel_id, report_conversation_cost):
-    history = await testerbot.run_conversation(
+    history = await run_in_workflow(
+        testerbot.run_conversation,
+        timeout=DISCORD_CONVERSATION_TIMEOUT,
         channel_id=duck_channel_id("stats-duck"),
         thread_opener="Dry run: GEN STATS DUCK",
         base_prompt=(SCENARIOS_ROOT / "stats_duck.md").read_text(),
-        max_turns=30,
+        max_turns=3,
         idle_timeout_seconds=60,
     )
     assert_closed_without_error(history)
@@ -134,11 +142,13 @@ async def test_gen_stats_duck_conversation(testerbot, duck_channel_id, report_co
 
 @pytest.mark.anyio
 async def test_cs_stats_duck_conversation(testerbot, duck_channel_id, report_conversation_cost):
-    history = await testerbot.run_conversation(
+    history = await run_in_workflow(
+        testerbot.run_conversation,
+        timeout=DISCORD_CONVERSATION_TIMEOUT,
         channel_id=duck_channel_id("cs-stats-duck"),
         thread_opener="Dry run: CS STATS DUCK",
         base_prompt=(SCENARIOS_ROOT / "stats_duck.md").read_text(),
-        max_turns=30,
+        max_turns=3,
         idle_timeout_seconds=60,
     )
     assert_closed_without_error(history)
@@ -152,7 +162,9 @@ async def test_cs_stats_duck_conversation(testerbot, duck_channel_id, report_con
 @pytest.mark.anyio
 @pytest.mark.skip(reason="Debugging Practice has no builder for the current application startup API.")
 async def test_debugging_duck_conversation(testerbot, duck_channel_id, report_conversation_cost):
-    history = await testerbot.run_conversation(
+    history = await run_in_workflow(
+        testerbot.run_conversation,
+        timeout=DISCORD_CONVERSATION_TIMEOUT,
         channel_id=duck_channel_id("debugging-practice-duck"),
         thread_opener="Dry run: DEBUGGING PRACTICE DUCK",
         base_prompt=(

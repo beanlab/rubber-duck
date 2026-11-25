@@ -1,0 +1,45 @@
+# Copy this file to discord.yaml in this directory and replace the placeholders.
+# The Discord test runner uses a fresh temporary database for each session.
+sql:
+  db_type: sqlite
+  database: local-testing-configs/discord.db
+
+containers:
+  discord-stats-sandbox:
+    $include: "../production-config.yaml@$.containers.stats-python-sandbox"
+    resources:
+      - source: datasets/
+        target: /home/sandbox/datasets/
+
+ducks:
+  standard-rubber-duck:
+    $include: "../production-config.yaml@$.ducks.standard-rubber-duck"
+  stats-duck:
+    $include: "../production-config.yaml@$.ducks.stats-duck"
+
+servers:
+  your-server:
+    server_id: <guild_id>
+    channels:
+      standard-duck:
+        channel_id: <standard_duck_channel_id>
+        timeout: 30
+        duck: standard-rubber-duck
+      stats-duck:
+        channel_id: <stats_duck_channel_id>
+        timeout: 30
+        duck: stats-duck
+
+admin_settings:
+  $include: "../production-config.yaml@$.admin_settings"
+  admin_channel_id: <admin_channel_id>
+  admin_role_id: <admin_role_id>
+
+bot-friends:
+  - <actor_bot_user_id>
+
+ai_completion_retry_protocol:
+  $include: "../production-config.yaml@$.ai_completion_retry_protocol"
+
+reporter_settings:
+  $include: "../production-config.yaml@$.reporter_settings"

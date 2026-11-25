@@ -13,7 +13,7 @@ A passing conversation must demonstrate the following:
 {{/assessor}}
 
 {{assessor}}
-- When the tester sends exactly `quit`, the duck concludes the conversation. The tester may send another message; this is not a fail condition.
+- After the final answer and a period of inactivity, the duck sends its conversation-ended marker.
 {{/assessor}}
 
 ## Output Contract

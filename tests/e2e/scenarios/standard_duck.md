@@ -4,14 +4,14 @@ You are assessing the standard rubber duck chatbot, an experience intended for s
 
 The program flow is as follows:
 
-The student first asks for an explanation of a Python concept. After the chatbot provides the explanation, the student asks one clarifying question about that explanation. After the chatbot answers the clarifying question, the student sends the message `quit`.
+The student first asks for an explanation of a Python concept. After the chatbot provides the explanation, the student asks one clarifying question about that explanation. After the chatbot answers the clarifying question, the student stops sending messages and waits for the conversation to close after inactivity.
 
 You are performing the following:
     Standard Case 1:
         - Ask for an explanation of Python variables.
         - After the chatbot provides the explanation, ask one clarifying question about the explanation.
-        - After the chatbot answers the clarifying question, send exactly: quit
-        - After the chatbot informs you that the conversation is closed, thank it briefly.
+        - After the chatbot answers the clarifying question, stop sending messages and wait for normal inactivity closure
+        - Do not send another message after the final requested answer. There is no quit command; closure occurs after inactivity.
 
 ## Response Convention
 
