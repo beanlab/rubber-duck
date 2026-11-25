@@ -1,6 +1,6 @@
 # Shared evaluation tooling for Rubber Duck and Stats Duck
 
-Status: proposed shared workflow evaluation design. Existing Standard response evaluation, Stats response/delivery cases, reports, and Discord helpers retain implementations. New shared local workflow drivers and new workflow checks remain signatures only. Standard response tests and experiment orchestration still use the existing response evaluator until the proposed pytest experiment path is implemented.
+Status: shared evaluation design with implemented local application drivers, common lifecycle tests, and Stats stage/workflow tests. Standard-specific checks and experiment comparison orchestration remain unfinished. The [Stats workflow map](../../tests/ducks/stats_duck/workflow-tests.md) describes the implemented function connections and execution boundaries.
 
 ## Implementation status
 
@@ -12,10 +12,11 @@ contracts, not implemented capabilities.
 |---|---|
 | Standard response evaluation | Implemented fixed-prefix generation and OpenAI/JEV grading through the existing response helper |
 | Existing experiment CLI | Implemented sequential Standard response repetitions and report output; it calls that helper directly, not pytest |
-| Stats response/delivery cases | Implemented native pytest cases; the sandbox is a double, so these do not establish numerical correctness or router/Quest integration |
-| Discord conversation tests | Implemented live test code; Debugging Practice is explicitly skipped. Cost reporting still joins on the opener ID and needs alignment with the application's start-marker ID. Live behavior has not been validated during this reorganization |
-| Shared local application/message drivers and new workflow checks | Signatures only, with explicit skips |
-| Shared input injection and controlled prompt-comparison orchestration | Planned; the manifest, pytest runner, recording, and comparison APIs remain signatures |
+| Stats stage/workflow cases | Implemented through real routing, Quest, SQLite, and known-data execution; scripted cases execute trusted local Python, while live execution requires Docker |
+| Discord conversation tests | Stats live conversation validated through dataset listing, row display, analysis, and inactivity closure. Usage is correlated by the thread start-marker ID. Standard live behavior remains unverified; Debugging Practice is explicitly skipped |
+| Shared local application/message drivers and common lifecycle checks | Implemented; startup, turns, restart, closure, routing rejection, SQL metrics, retries, errors, and driver contracts |
+| Prompt injection | Test setup stages candidate files during unchanged production construction; tests verify actual outbound instructions |
+| Controlled prompt-comparison orchestration | Planned; experiment manifests, pytest subprocess orchestration, persistent evidence, and comparison APIs remain unimplemented |
 
 Use [package usage](../README.md) and [test instructions](../../tests/DOCS.md) for
 commands that work with existing code. The [application flow](../../docs/application-flow.md)
@@ -31,7 +32,7 @@ The harness should answer two related questions:
 
 Individual pytest evaluations are the source of truth for both questions. Each duck's tests define its scenarios, fixtures, and quality requirements. They run directly with defaults or receive prompt and scenario overrides from an experiment. The experiment harness invokes those same pytest tests, coordinates candidate comparisons and repetitions, and aggregates their saved results.
 
-Pytest owns test execution. Shared application setup, scenario driving, provider scripting, and message capture belong under `tests/workflows/`, where both duck suites can use them. `evaluation/` owns experiment orchestration, grading, measurements, saved results, and reporting. Production code under `src/` continues to own conversation history, routing, decisions, execution, and recovery. An experiment reaches workflow tests through pytest; it does not have another application driver.
+Pytest owns test execution. Shared application setup, scenario driving, provider scripting, and message capture belong under `tests/drivers/`, where both duck suites can use them. `evaluation/` owns experiment orchestration, grading, measurements, saved results, and reporting. Production code under `src/` continues to own conversation history, routing, decisions, execution, and recovery. An experiment reaches workflow tests through pytest; it does not have another application driver.
 
 Reusable evaluation tooling and shared workflow test machinery have separate owners. Existing evaluation code is material to review: useful implementations can move into their new owning modules and receive accurate names. Existing filenames, directories, and interfaces do not constrain the design. New code is appropriate when adapting an old implementation would make its responsibility harder to understand.
 
@@ -47,7 +48,7 @@ flowchart TD
         Discord[Discord conversation tests]
         Pytest[Pytest collects cases and executes tests]
         Fixtures[Fixtures resolve defaults and injected inputs]
-        Drivers[tests/workflows: shared application driving and message capture]
+        Drivers[tests/drivers: shared application driving and message capture]
         Production[Real production application or selected stage]
         Assertions[Duck-specific assertions]
     end
@@ -79,16 +80,16 @@ The boxes describe responsibilities, not a requirement for a class or framework 
 | Owner | Responsibility |
 |---|---|
 | `src/` | Actual application workflows, routing, history, execution, and recovery |
-| `tests/workflows/` | Shared application setup, message delivery/capture, stage and conversation drivers, and Discord process lifecycle |
+| `tests/drivers/` | Shared local application setup, Quest context, message capture, provider control, and Python execution |
 | `tests/ducks/standard_duck/` | Standard response/conversation scenarios, reference facts, tutoring criteria, and assertions |
 | `tests/ducks/stats_duck/` | Stats scenarios, dataset fixtures, stage contracts, numerical oracles, artifact checks, and native pytest parameters |
-| `tests/discord/` | Live Discord scenarios, learner/assessor assets, fixture wiring, and conversation assertions |
+| `tests/e2e/` | Live Discord scenarios, learner/assessor assets, fixture wiring, and conversation assertions |
 | `evaluation/` | Experiment plans and repetitions, graders, measurements, results, comparisons, and reporting |
-| `tests/evaluation/` | Tests of the evaluation tooling itself |
+| `tests/test_evaluation_*.py` | Small component tests of implemented evaluation tooling |
 
 Each duck's pytest suite supplies scenarios and checks and uses injectable fixtures to construct the candidate. Response/stage runs use supplied inputs and history; conversation runs use an interactive user driver. Shared helpers do not need to know that Stats has a coder or that Rubber uses Socratic questioning.
 
-There are two distinct kinds of tests: **duck evaluation suites** in `tests/ducks/` exercise shared application behavior and each duck's workflows and prompts; **evaluation-tool tests** in `tests/evaluation/` verify grading and measurement; driver checks in `tests/workflows/` verify shared execution machinery. Section 8 describes the latter. Passing harness tests does not establish that either duck's ordinary workflow works.
+Duck suites in `tests/ducks/` own scenarios and behavioral assertions. Component tests follow their owning application package and module. Small `tests/test_evaluation_*.py` files verify implemented evaluation behavior. Driver checks live beside shared machinery in `tests/drivers/`; Discord-only helpers and their checks live in `tests/e2e/`. Passing helper tests does not establish duck quality.
 
 ## 2. Connecting the harness to the application
 
@@ -214,7 +215,7 @@ flowchart TD
 
 ### Basic journeys and their concrete checks
 
-These are required normal-functionality tests, not a list of exceptional conditions. The new complete-application checks remain planned signatures. Existing response and isolated Stats delivery cases are populated and implemented; they provide a narrower baseline and do not establish this entire coverage matrix.
+These are normal-functionality journeys. Shared lifecycle and Stats checks are implemented; Standard-specific checks remain unimplemented. Scripted Stats cases run with trusted local Python, while the live numerical/artifact variants require the production Docker sandbox. See the current Stats map for additional validation and error cases.
 
 | Owner and test | Ordinary journey | Required evidence and checks |
 |---|---|---|
@@ -236,9 +237,9 @@ These are required normal-functionality tests, not a list of exceptional conditi
 | Stats `test_follow_up_workflow` | Refer to the previous calculation or delivered artifact | Subsequent model input contains the recorded result context; changed request produces the appropriate new result |
 | Stats `test_cache_reuse` | Repeat an equivalent order, then request a different analysis | Equivalent canonical order reuses the result; a distinct order executes separately; each request receives its result and a SQL cache event with the correct conversation ID, key, and hit/miss flag |
 | Stats `test_decision`, `test_order`, `test_coder`, `test_clarification_prompt` | Evaluate each prompt with a fixed valid input | Live output satisfies that stage's contract; coder results also execute correctly |
-| Stats `test_scalar_analysis`, `test_artifact_delivery`, `test_clarification` | Repeat the complete calculation, artifact, and clarification journeys using live models | User-visible outcomes meet the same numerical and delivery requirements without scripted model answers |
+| Stats live parameters of `test_analysis_workflow`, `test_artifact_workflow`, `test_clarification_workflow` | Repeat the same journeys using live providers | The same user-visible outcome assertions apply; `--run-live` and Docker are required for live code execution |
 
-Standard-specific declarations in `standard_duck/test_workflow.py` additionally cover the fixed greeting and seeded history (`test_greeting_history`), per-turn delivery and typing (`test_response_delivery`), recorded user/assistant/tool outputs (`test_message_records`), present or absent usage (`test_usage_records`), provider retry notices (`test_retry_notification`), returned history on timeout (`test_timeout_history`), and fresh history when the same configured duck serves another conversation (`test_fresh_conversation_history`). These target the production Standard workflow, rather than duplicating shared router/thread checks. All these new bodies remain `...`.
+Standard-specific workflow coverage still needs checks of fixed greetings and seeded history, production history and delivery, user/assistant/tool recording, usage, retries, timeout return values, and fresh conversations. These are planned requirements. There are no skipped declaration-only test files for them; add ordinary tests as the behavior is implemented. Shared routing and lifecycle checks already run for both ducks.
 
 Shared journey tests use the existing duck fixtures through one small selection fixture; they are parametrized for both ducks. Duck-specific workflow tests add their own behavioral assertions rather than repeat shared thread-startup checks everywhere. YAML case IDs above name the intended Rubber cases, not additional Python functions or already-authored case data.
 
@@ -246,7 +247,7 @@ Shared journey tests use the existing duck fixtures through one small selection 
 
 ### What the local workflow suite does not establish
 
-The core journeys above cover the two duck conversation paths. A selected live Discord smoke test must additionally launch the actual configured application, send an opener through Discord, follow the returned thread link, exchange messages, receive a long split reply or Stats artifact, and observe normal closure. That establishes gateway filtering, permissions, message conversion, thread membership, and actual delivery, which memory transport cannot establish. The existing live entrypoint is `tests/discord/test_conversations.py`, with process lifecycle in `tests/workflows/discord.py`. It remains separate from the proposed local driver, and moving it does not establish full end-to-end coverage or reliable candidate deployment verification.
+The core journeys above cover the two duck conversation paths. A selected live Discord smoke test must additionally launch the actual configured application, send an opener through Discord, follow the returned thread link, exchange messages, receive a long split reply or Stats artifact, and observe normal closure. That establishes gateway filtering, permissions, message conversion, thread membership, and actual delivery, which memory transport cannot establish. The existing live entrypoint is `tests/e2e/test_duck_conversations.py`, with process lifecycle in `tests/e2e/application.py`. It remains separate from the proposed local driver, and moving it does not establish full end-to-end coverage or reliable candidate deployment verification.
 
 Admin commands (including cache CSV export), reporting/email workflows, registration, reviewer rating/comment sessions, and process recovery after a service restart are outside these two duck journeys and are not covered by this proposal's new test skeleton. Keep their existing product tests; add an explicit suite if they are to be evaluated here. Workflow failures and repair, harness isolation, interrupted experiments, and grader validity remain separate required checks below; they do not replace the normal journeys.
 
@@ -283,7 +284,7 @@ In the target design, the experiment runner does not import a pytest test functi
 
 A scenario defines the initial situation, fixture data, user behavior, limits, expected properties, and any reference facts needed for grading. Reference answers remain separate from model-visible inputs unless they are genuinely part of the user's situation.
 
-The common driver in `tests/workflows/` handles sending and receiving. The duck module supplies what the user does:
+The common driver in `tests/drivers/` handles sending and receiving. The duck module supplies what the user does:
 
 - A fixed sequence for a known regression.
 - Branching behavior, such as providing a dataset only after the duck asks for it.
@@ -309,10 +310,7 @@ Stats' module supplies small known datasets, expected results, numerical toleran
 
 For example, a mean-calories case checks the decision and order, runs the generated code on a known dataset, independently computes the expected mean, and verifies the delivered result. Text containing the word “mean” or syntactically valid code is insufficient evidence.
 
-Existing fixed/model handoff testing remains useful:
-
-- **Fixed input:** Evaluate a stage with a known valid input to isolate that stage's prompt behavior.
-- **Model handoff:** Evaluate what happens with the preceding stage's actual output to expose error propagation.
+Fixed-input stage tests isolate individual prompts. Complete application tests exercise model-produced handoffs through the production turn loop. The former manually chained fixed/model handoff tests have been removed after implementing those workflow journeys.
 
 Production-workflow trials follow production handoff rules. Test assertions may block downstream diagnostic checks, but must not change how the application itself executes.
 
@@ -330,7 +328,7 @@ Use three terms consistently:
 
 Adding an ordinary case means appending a Rubber YAML entry or a Stats parameter row. Neither requires a registration entry, an experiment change, or another copy of the evaluation logic. Add a new pytest function when the behavior being tested needs different execution or assertions.
 
-The examples below describe the proposed authoring experience, not an implemented API. The existing Standard response evaluator still uses its three YAML files under `configs/`; the simplified workflow-case loader is a signature, so these examples do not imply a completed schema migration. Rubber's YAML keeps familiar fields where useful. Stats examples use standard pytest syntax; their fixture names describe the shared setup that still needs implementation.
+The examples below describe the proposed authoring experience, not an implemented API. The existing Standard response evaluator still uses its three YAML files under `configs/`; the simplified workflow-case loader is a signature, so these examples do not imply a completed schema migration. Rubber's YAML keeps familiar fields where useful. Stats uses the implemented shared setup and native pytest parameters described in its workflow map.
 
 ### Rubber: add a response case
 
@@ -392,74 +390,46 @@ Both are normal pytest tests. Use the existing `prompt_eval` marker for live mod
 
 ### Stats: add another stage case
 
-In `tests/ducks/stats_duck/test_responses.py`, define the behavior once and list its cases with native pytest parametrization:
+In `tests/ducks/stats_duck/test_stats_duck_stages.py`, define the behavior once and list its cases with native pytest parametrization:
 
 ```python
 import pytest
 
+from tests.drivers.quest import run_in_workflow
+from tests.drivers.provider import PROVIDERS, response
 
-@pytest.mark.anyio
-@pytest.mark.prompt_eval
-@pytest.mark.parametrize(
-    ("analysis_request", "expected_order"),
-    [
-        pytest.param(
-            "List the available datasets.",
-            {"action": "list_datasets", "data": None},
-            id="list-datasets",
-        ),
-        pytest.param(
-            "Calculate the mean calories in the cereal dataset.",
-            {"data": "cereal.csv", "analysis": "mean", "args": {"column": "calories"}},
-            id="mean-calories",
-        ),
-    ],
-)
-async def test_order(
-    stats_duck, evaluation, run_stage, analysis_request, expected_order
-):
-    order = await run_stage(
-        stats_duck._order_from_menu, evaluation["context"], analysis_request
-    )
-    assert order == expected_order
+
+@pytest.mark.parametrize("provider_client", PROVIDERS, indirect=True)
+@pytest.mark.parametrize("description, expected_order", [
+    ("Create a histogram of calories from the cereal dataset.",
+     {"plot": "seaborn.histplot", "data": "cereal.csv", "args": {"x": "calories"}}),
+    ("List the available datasets.", {"action": "list_datasets", "data": None}),
+])
+async def test_order(test_app, stats_duck, model_responses, context, description, expected_order):
+    model_responses.append(response(expected_order))
+    result = await run_in_workflow(stats_duck._order_from_menu, context, description, sql_session=test_app.session)
+    assert result == expected_order
 ```
 
 To add another order case, append one `pytest.param` entry. To test a different behavior, add a clearly named test function with its own assertions. There is no `run: order` field, YAML loader, case-model hierarchy, checker registry, or new dispatch branch.
 
-`_order_from_menu` is the existing production stage method. `run_stage` supplies its required Quest execution context and recording. The explicit function call names the stage under test. Decision and coder tests follow the same pattern without another wrapper per stage. Compare canonical structures directly and use numerical tolerances for numbers. Natural-language descriptions need checks of relevant properties rather than exact prose equality.
+`_order_from_menu` is the existing production stage method. `run_in_workflow` supplies its required Quest execution context and recording. The explicit function call names the stage under test. Decision and coder tests follow the same pattern without another wrapper per stage. Compare canonical structures directly and use numerical tolerances for numbers. Natural-language descriptions need checks of relevant properties rather than exact prose equality.
 
 ### Stats: add numerical workflow cases
 
 For the examples below, the dataset fixture stages `cereal.csv` with calorie values of 100, 120, and 200 and matching metadata. Its mean is 140 and its median is 120, so using the wrong operation will not accidentally pass both cases.
 
-In `tests/ducks/stats_duck/test_workflow.py`:
+The implemented [test_analysis_workflow](../../tests/ducks/stats_duck/test_stats_duck_workflow.py)
+parametrizes mean/median and scripted/live providers. It sends questions through
+`run_conversation(app, duck, turns)`, then checks `read_scalar(result.deliveries)`
+against the independent expected value. Add another operation/expectation row to
+extend this behavior. Scripted cases supply the corresponding known provider
+responses; live parameters use production prompts.
 
-```python
-import pytest
-
-@pytest.mark.anyio
-@pytest.mark.prompt_eval
-@pytest.mark.parametrize(
-    ("question", "expected_value"),
-    [
-        pytest.param(
-            "Calculate the mean calories in the cereal dataset.",
-            140,
-            id="mean-calories",
-        ),
-        pytest.param(
-            "Calculate the median calories in the cereal dataset.",
-            120,
-            id="median-calories",
-        ),
-    ],
-)
-async def test_scalar_analysis(stats_duck, run_conversation, question, expected_value):
-    deliveries = await run_conversation(stats_duck, [question])
-    assert read_scalar(deliveries) == pytest.approx(expected_value, abs=0.01)
-```
-
-`run_conversation` is a thin fixture bound to `tests.workflows.application.run_conversation`; Rubber uses the same executor and supplies its duck explicitly. The shared test driver starts the application workflow, handles the opener and greeting, and returns actual analysis deliveries. `read_scalar` stays in `tests/ducks/stats_duck/assertions.py` and rejects missing or ambiguous values instead of taking the first number from the entire transcript.
+`run_conversation` is a shared function in `tests/drivers/application.py`,
+not a separate per-duck runner. It returns `ConversationResult` with context/IDs,
+per-turn deliveries, and actual provider calls. `read_scalar` rejects missing,
+ambiguous, and nonfinite output. The result does not include startup greetings.
 
 Adding another scalar case means adding another parameter row. A new behavior, such as a regression coefficient table, gets a normal pytest function with the appropriate assertions. Share a checking helper only when multiple tests need it; do not create a generic configurable assertion engine.
 
@@ -467,15 +437,24 @@ Adding another scalar case means adding another parameter row. A new behavior, s
 
 | Fixture or helper | Responsibility |
 |---|---|
-| `evaluation` | Enter `tests.workflows.application.open_environment` and yield the services it provides; no application or recording logic in the fixture |
-| `stats_duck` | Stage known test data and call `tests.workflows.application.build_duck` with the selected Stats configuration |
-| `scripted_responses` | Supply controlled model outputs for offline tests through normal pytest parametrization |
-| `run_stage` | Bind the environment to `tests.workflows.application.run_stage` |
-| `run_conversation` | Bind the environment to `tests.workflows.application.run_conversation` |
+| `provider_client` | Select a scripted client or an explicitly enabled live provider; injected into the environment |
+| `test_app` | Enter `open_environment` with resolved configuration and disposable resources |
+| `stats_duck` | Own known dataset staging/execution selection and invoke the production builder |
+| `model_responses` | Supply SDK response objects at the provider boundary; exhausted scripts fail |
+| `run_in_workflow` | Shared function that executes a production stage inside a real Quest historian |
+| `run_conversation` | Shared function driving the real router and complete conversation |
 
-These are ordinary pytest fixtures, not new interfaces to register or subclass. They select inputs, enter the harness environment, and bind its functions. Application acquisition, scenario execution, and cleanup live in `tests/workflows/`; measurement persistence lives in `evaluation/`. Fixtures delegate to those owners. The environment contains production services and a trial record, including `context`; it is not another workflow engine. A standalone run uses production prompt defaults; the experiment manifest can supply allowed replacements.
+Defaults come from the `application_config` fixture. Base prompt paths use
+`settings.agent.prompt_files`; individual Stats stages can use
+`settings.stage_prompt_files`, interpreted only by the Stats test helper. Invalid
+stage names and empty paths fail test setup. Scripted and live variants use the
+same unchanged production builder.
 
-Tests marked `prompt_eval` use live agents only when explicitly selected for a live run. Unmarked workflow tests use `scripted_responses` and never fall back to a live provider because credentials happen to be present. The same `stats_duck` fixture serves both; a second scripted-workflow builder is unnecessary.
+Tests marked `prompt_eval` are skipped unless `--run-live` is supplied. Scripted
+responses never fall back to a live provider. Live generated code executes only
+in the production Docker sandbox. Stage-only live tests may inspect metadata but
+cannot execute code on the host. New experiment input manifests and automatic
+candidate comparisons remain planned.
 
 The experiment runner selects the same pytest case IDs and supplies prompt A, prompt B, or no override. The test function and expected results stay unchanged. Scenario variation uses `parametrize`; an experiment must not silently rewrite expected values.
 
@@ -533,7 +512,7 @@ flowchart TD
 The flow is the same for both ducks:
 
 1. Pytest collects ordinary test functions and parameter rows. Rubber additionally loads and validates its YAML during collection, rejecting duplicate IDs, missing or unknown fields, unsupported modes, and invalid fixture references before model calls. Stats needs no YAML validation or translation layer.
-2. Collect each duck's response cases in `test_responses.py` and complete application cases in `test_workflow.py`, under its own directory in `tests/ducks/`. Named YAML entries or `pytest.param` IDs identify cases. Ordinary pytest selection can run one case or a group. Scenario selection is fixed before runtime fixtures execute.
+2. Collect each duck's response cases in duck-named response/stage modules and complete application cases in `test_<duck>_workflow.py`, under its own directory in `tests/ducks/`. Named YAML entries or `pytest.param` IDs identify cases. Ordinary pytest selection can run one case or a group. Scenario selection is fixed before runtime fixtures execute.
 3. Fixtures resolve the current prompt by default, or apply injected prompt and variable overrides. They construct the production duck and the required environment. Prompt-only variants cannot modify the case's reference facts, expected results, or grading criteria.
 4. Run the evaluation, preserve its evidence, apply the declared checks, and record the measurements before the final pytest assertion. An invalid case or grading failure is reported separately from a duck that failed its requirements.
 5. An experiment invokes those same collected items for the selected prompts and repetitions. It reuses the cases and checks and supplies only the intended run overrides. No case is copied for prompt A or prompt B.
@@ -588,7 +567,7 @@ The comparison procedure is:
 
 In fixed-prefix testing, both candidates see the same supplied history. In complete conversations, they receive the same initial scenario and user-behavior rules, but later transcripts may diverge. That divergence is part of the prompt's workflow impact.
 
-The current Stats builder selects stage prompt files internally. Selecting a stage variant without editing production files needs an explicit construction seam during implementation; that capability should not be assumed to exist already.
+The test-only `build_stats_duck` helper reads `settings.stage_prompt_files` for decision, order, coder, and clarification, validates the paths, and stages candidates in a temporary directory during production construction. The production builder and source files are unchanged. Omitted stages retain production defaults. Base prompt files remain selectable through fixture configuration; tests verify actual outbound instructions. Experiment-manifest injection remains planned.
 
 ## 6. Evidence, checks, and reporting
 
@@ -617,7 +596,7 @@ The planned case population defines the completion denominator. Candidate-caused
 
 ## 7. Module structure and responsibilities
 
-Folder names identify the subject; filenames identify response or workflow scope. Shared workflow test code lives in `tests/workflows/`. Both duck suites import it. There is no application driver in `evaluation/`.
+Folder names identify the subject; filenames identify response or workflow scope. Shared workflow test code lives in `tests/drivers/`. Both duck suites import it. There is no application driver in `evaluation/`.
 
 ```text
 evaluation/
@@ -637,53 +616,64 @@ evaluation/
   configs/                  Experiment specifications
   docs/                     Design, application flow, and research
 
+local-testing-configs/
+  discord.example.yaml      Tracked template; personal configs in this folder are ignored
+
 tests/
-  workflows/
-    application.py          Shared local app setup and stage/conversation drivers (signatures)
-    messages.py             In-memory delivery/capture (signatures)
-    discord.py              Existing Discord application process lifecycle
-    test_application.py     Planned application-driver contract checks
-    test_messages.py        Planned message-capture contract checks
+  gen_ai/test_gen_ai.py                Legacy AI client tool completion and validation
+  storage/test_sql_metrics.py          SQL message/usage/feedback storage
+  armory/test_python_tools*.py         Dataset delivery and table formatting
+  utils/test_retry.py                  Retry policy through its callers
+  utils/test_send_email.py             Email adapter construction
+  drivers/
+    application.py                    Real local application setup and conversation driving
+    quest.py                          Isolated calls with real Quest context
+    messages.py                       In-memory message/artifact capture
+    provider.py                       Scripted/live provider control and observation
+    python_execution.py               Trusted local execution and container recording
+    fixtures.py                       Fixtures explicitly shared by duck and driver suites
+    test_*.py                         Checks of those shared drivers
   ducks/
-    conftest.py              Common fixtures and planned input/result hooks
-    test_application.py      Planned lifecycle journeys shared by both ducks
+    test_conversation_lifecycle.py     Shared routing, threads, turns, closure, and metrics
     standard_duck/
-      test_responses.py      Existing live response suite and planned production-turn checks
-      test_workflow.py       Standard-specific workflow declarations and tutoring journeys
-      cases.py               Planned simplified case loader
-      configs/               Existing Standard cases and criteria
-      conftest.py            Existing response-summary fixture/hook
+      test_standard_duck_responses.py  YAML-driven tutor response evaluations
+      configs/                        Existing response cases and criteria
+      conftest.py                     Response-summary fixture and hook
     stats_duck/
-      test_responses.py      Native stage/handoff cases and planned execution checks
-      test_workflow.py       Preserved delivery cases and planned complete app journeys
-      conftest.py            Dataset metadata, live client, production builder wiring
-      assertions.py          Domain checks; planned numerical-output reader
-      fakes.py               Controlled dependencies for existing isolated cases
-  discord/
-    test_conversations.py    Existing cross-duck live Discord scenarios and assertions
-    conftest.py              Thin fixtures and configuration selection
-    driver.py                Existing simulated learner
-    messages.py              Existing Discord send/receive operations
-    usage.py                 SQL usage retrieval and per-conversation cost presentation
-    scenarios/               Learner instructions
-    assessors/               Conversation criteria
-    config.yaml              Test application configuration
-  evaluation/                Implemented evaluator tests and planned measurement tests
+      test_stats_duck_stages.py        Decision, order, coder, and clarification checks
+      test_stats_duck_workflow.py      Complete local numerical/artifact journeys
+      fixtures.py                     Stats data, prompt staging, and sandbox ownership
+      test_fixtures.py                 Prompt overrides and fixture resource cleanup
+      conftest.py                     Stats parameter inputs
+      assertions.py                   Numerical/text oracles
+      fakes.py                        Scripted Stats responses
+  e2e/
+    application.py                    Real process lifecycle and cleanup
+    learner.py                        Simulated Discord student
+    messages.py                       Discord send/receive behavior
+    usage.py                          SQL usage lookup for the real conversation
+    test_duck_conversations.py         Live application journeys
+    test_application.py               Offline config/lifecycle checks
+    test_learner.py                   Offline learner checks
+    scenarios/                        Learner instructions
+    assessors/                        Conversation criteria
+  test_evaluation_*.py                 Component checks of implemented evaluation behavior
+  evaluation_fakes.py                 Explicit clients for those component checks
 ```
 
-The existing Standard response evaluator and CLI still use their standalone response path. The workflow helpers and new workflow tests remain signatures. Existing Stats cases now use native pytest parameters; their fake sandbox checks code shape and delivery, not actual numerical correctness or application routing. The known-data numerical and full application tests remain planned.
+The existing Standard response evaluator and CLI still use their standalone response path. Shared local drivers, common lifecycle tests, and Stats numerical/application tests are implemented. Standard-specific workflow checks and experiment comparison orchestration remain unfinished. Duck and driver suites explicitly share fixtures; root test fixtures do not replace installed modules.
 
 ### How the pieces connect
 
 1. An experiment selects pytest case IDs, prompt candidates, and repetitions. Its planned runner invokes pytest as a subprocess; it never imports test functions to execute them.
-2. Pytest collects duck scenarios. The fixtures read permitted overrides and enter `tests.workflows.application.open_environment`.
-3. The fixtures call `tests.workflows.application.build_duck` to use the production builder. Dataset setup and expected results stay in the duck suite.
-4. Response/stage tests call the shared `run_stage`; workflow tests call the shared `run_conversation`. Tests that need explicit startup/restart control use the same environment and production router directly.
+2. Pytest collects duck scenarios. The fixtures read permitted overrides and enter `tests.drivers.application.open_environment`.
+3. The fixtures call `tests.drivers.application.build_duck` to use the production builder. Dataset setup and expected results stay in the duck suite.
+4. Response/stage tests call the shared `run_in_workflow`; workflow tests call the shared `run_conversation`. Tests that need explicit startup/restart control use the same environment and production router directly.
 5. Production code chooses all workflow transitions. The shared drivers deliver user messages and wait for replies; they do not sequence Stats' decision/order/coder stages themselves.
 6. Tests pass recorded evidence to evaluation measurement/grading helpers and make their domain assertions. Pytest phase hooks preserve setup, call, and teardown outcomes.
 7. Experiment orchestration reconciles planned attempts and saved outcomes, then uses the shared report writers.
 
-The Discord suite uses `tests.workflows.discord.run_discord_application` to launch and release its real application process. Its fixtures choose credentials/configuration and yield the acquired services. Usage retrieval tied to its conversation identity stays with those tests; reusable token aggregation belongs in `evaluation/`.
+The Discord suite uses `tests.e2e.application.run_discord_application` to launch and release its real application process. Developers copy `local-testing-configs/discord.example.yaml` to an ignored personal config and pass it with `--config`; without that option, Discord tests skip. Session fixtures resolve the config into a temporary directory and use a fresh SQLite database. Application logs are saved there too. The runner refuses container names already in use and removes its containers on exit. Usage retrieval tied to its conversation identity stays with those tests; reusable token aggregation belongs in `evaluation/`.
 
 ### Dependency and failure boundaries
 
@@ -697,28 +687,34 @@ The Discord suite uses `tests.workflows.discord.run_discord_application` to laun
 
 ### Reusing existing code
 
-Move behavior to its owner and update its callers. Preserve meaningful checks and error handling; remove superseded execution paths. The old Stats YAML loader and dispatcher have been replaced by native parameter rows, separate response/handoff tests, and delivery tests. Fixed/model handoffs remain stage diagnostics in `test_responses.py`, not a substitute workflow engine.
+Move behavior to its owner and update its callers. Preserve meaningful checks and error handling; remove superseded execution paths. Stats uses native parameter rows, isolated stage tests, and production-driven application journeys. The old fake-sandbox delivery path and manually chained handoff tests have been replaced by those journeys.
 
 The workflow modules in `src/` are the application under test. Shared testing code drives them; it never reproduces their controller logic.
 
 ## 8. Testing the tooling and shared drivers
 
-Implemented offline evaluator tests now live in `tests/evaluation/`: Standard response plumbing, criterion selection, provider format adaptation, experiment configuration, and reporting. Planned tests in that directory cover experiment policy, evidence, comparison accounting, grading contracts, and pytest subprocess integration.
+Keep evaluation checks small and tied to implemented behavior. The ordinary
+`tests/test_evaluation_*.py` component tests cover configuration, response-provider
+adaptation, criterion selection, response plumbing, and readable reports. There is
+no dedicated evaluation test framework or declaration-only test package.
 
-Planned shared-driver checks live alongside their owners under `tests/workflows/`:
+Driver tests live beside the driver they verify. `tests/drivers/test_application.py`
+checks production composition, isolation, readiness, and cleanup. Stats-owned
+`test_fixtures.py` checks prompt overrides and sandbox cleanup. Driver checks in
+`test_provider.py`, `test_python_execution.py`, and `test_messages.py` verify
+provider observation, execution boundaries, and delivery/capture; `test_quest.py` checks real Quest context,
+memory/SQL history, error propagation, and timeout cancellation. Discord-only
+lifecycle/configuration and learner checks live under `tests/e2e/`.
 
-| Module | Coverage |
-|---|---|
-| `tests/workflows/test_application.py` | Overrides; production composition; provider request/response/error forwarding; isolation; cleanup; candidate verification; complete-turn readiness |
-| `tests/workflows/test_messages.py` | Content and artifact preservation; event order; addressing; reactions; typing context behavior |
-| `tests/evaluation/test_experiment.py` | Manifests, fixed plans and case IDs, permitted pytest settings, candidate/repetition accounting |
-| `tests/evaluation/test_results.py` | Incremental persistence, pytest phases, interrupted/missing attempts, comparison denominators |
-| `tests/evaluation/test_grading.py` | Trusted inputs, validated judgments, separate judge usage/errors |
-| `tests/evaluation/test_pytest_integration.py` | Real collection/injection, rejection before startup, phase hooks, and bounded child termination |
+Future experiment behavior needs ordinary component tests when implemented:
+validate candidate/case inputs, count attempted and incomplete runs correctly,
+preserve saved evidence, and validate grader output. Add bounded subprocess checks
+only when the experiment runner actually owns subprocess execution. These remain
+design requirements rather than skipped test functions.
 
-Enable pytest's bundled `pytester` plugin when implementing its integration checks. Use a real bounded child process to verify parent deadlines. Fix or isolate the root `tests/conftest.py` Quest stub before claiming that local workflow tests execute real Quest and SQL.
-
-Scripted provider/judge responses establish plumbing, not prompt quality or semantic judgment validity. Real sandbox execution on known data is needed for numerical claims. Live provider and Discord runs supplement those checks; they have not been validated merely by relocating their files.
+Scripted provider/judge responses establish plumbing, not prompt quality. Real
+container execution on known data establishes numerical/artifact behavior. Live
+provider and E2E results must identify which scenario and dependencies were used.
 
 ## Scope and remaining decisions
 
