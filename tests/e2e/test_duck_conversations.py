@@ -1,7 +1,9 @@
+import io
 import json
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from src.gen_ai.gen_ai import Agent
 from evaluation.grading import (
@@ -34,6 +36,17 @@ def assert_closed_without_error(history) -> None:
     text = history_text(history)
     assert CLOSED_MESSAGE in text, "Conversation did not reach the duck close message."
     assert ERROR_MARKER not in text, "Conversation hit the duck orchestrator error path."
+
+
+def assert_delivered_plot(testerbot):
+    images = [item for item in testerbot.discord_io.attachments
+              if item["channel_id"] == testerbot.last_context.thread_id
+              and item["filename"].lower().endswith(".png")]
+    assert images, "Stats did not deliver a PNG to the conversation thread."
+    for image in images:
+        with Image.open(io.BytesIO(image["data"])) as decoded:
+            assert decoded.width > 0 and decoded.height > 0
+            decoded.verify()
 
 
 def make_flat_assessor(filename: str) -> Agent:
@@ -129,10 +142,11 @@ async def test_gen_stats_duck_conversation(testerbot, duck_channel_id, report_co
         channel_id=duck_channel_id("stats-duck"),
         thread_opener="Dry run: GEN STATS DUCK",
         base_prompt=(SCENARIOS_ROOT / "stats_duck.md").read_text(),
-        max_turns=3,
+        max_turns=4,
         idle_timeout_seconds=60,
     )
     assert_closed_without_error(history)
+    assert_delivered_plot(testerbot)
     report_conversation_cost(testerbot)
     assessment = await assess_history(
         testerbot, history, STATS_POST_CONVERSATION_ASSESSOR
@@ -148,10 +162,11 @@ async def test_cs_stats_duck_conversation(testerbot, duck_channel_id, report_con
         channel_id=duck_channel_id("cs-stats-duck"),
         thread_opener="Dry run: CS STATS DUCK",
         base_prompt=(SCENARIOS_ROOT / "stats_duck.md").read_text(),
-        max_turns=3,
+        max_turns=4,
         idle_timeout_seconds=60,
     )
     assert_closed_without_error(history)
+    assert_delivered_plot(testerbot)
     report_conversation_cost(testerbot)
     assessment = await assess_history(
         testerbot, history, STATS_POST_CONVERSATION_ASSESSOR

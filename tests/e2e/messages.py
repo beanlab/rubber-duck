@@ -6,6 +6,7 @@ from typing import Any
 class DiscordIORouter:
     def __init__(self, client: Any):
         self._client = client
+        self.attachments: list[dict] = []
 
     @asynccontextmanager
     async def typing(self, channel_id: int):
@@ -28,7 +29,6 @@ class DiscordIORouter:
         *,
         channel_id: int | None = None,
         timeout: float | None = None,
-        require_content: bool = True,
     ) -> Any | None:
         def message_check(message: Any) -> bool:
             if self._is_self_user(message.author):
@@ -37,7 +37,7 @@ class DiscordIORouter:
             if channel_id is not None and int(message.channel.id) != int(channel_id):
                 return False
 
-            if require_content and not getattr(message, "content", "").strip():
+            if not getattr(message, "content", "").strip() and not getattr(message, "attachments", []):
                 return False
 
             return True
@@ -67,7 +67,7 @@ class DiscordIORouter:
         if first_message is None:
             raise TimeoutError("No initial message was received.")
 
-        messages = [first_message.content.strip()]
+        messages = [await self._message_text(first_message)]
         reply_channel_id = int(first_message.channel.id)
 
         while True:
@@ -78,10 +78,22 @@ class DiscordIORouter:
             if message is None:
                 return reply_channel_id, "\n".join(messages)
 
-            content = message.content.strip()
+            content = await self._message_text(message)
             if content:
                 messages.append(content)
                 reply_channel_id = int(message.channel.id)
+
+    async def _message_text(self, message: Any) -> str:
+        parts = [getattr(message, "content", "").strip()]
+        for attachment in getattr(message, "attachments", []):
+            data = await attachment.read()
+            self.attachments.append({
+                "channel_id": int(message.channel.id), "message_id": int(message.id),
+                "filename": attachment.filename, "content_type": attachment.content_type,
+                "data": data,
+            })
+            parts.append(f"[Attachment: {attachment.filename}, {len(data)} bytes]")
+        return "\n".join(part for part in parts if part)
 
     def _is_self_user(self, user: Any) -> bool:
         return bool(
