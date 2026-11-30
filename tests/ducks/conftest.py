@@ -2,10 +2,6 @@
 
 import pytest
 
-from tests.drivers.fixtures import (
-    application_config, model_responses, provider_client, test_app,
-)
-
 from tests.drivers.application import build_duck
 from tests.ducks.stats_duck.fixtures import stats_duck
 

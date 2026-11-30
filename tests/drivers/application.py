@@ -4,7 +4,6 @@ import asyncio
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
-from importlib import import_module
 from pathlib import Path
 import re
 import signal
@@ -18,6 +17,7 @@ from src.duck_orchestrator import DuckOrchestrator
 from src.duck_protocols import DuckContext
 from src.gen_ai.ai_responses import ResponsesAPI
 from src.metrics.feedback_manager import FeedbackManager
+from src.main import _build_duck
 from src.rubber_duck_app import RubberDuckApp
 from src.storage.serializer import workflow_serializer
 from src.storage.sql_conversations import ConversationThreadModel, SQLConversationStore
@@ -62,6 +62,7 @@ class Application:
     router: RubberDuckApp
     ducks: dict
     containers: dict
+    channel_configs: dict
 
     def message(self, channel_id, content, *, author_id=3):
         return {
@@ -73,11 +74,13 @@ class Application:
 
 
 @asynccontextmanager
-async def open_environment(config, directory, *, client, containers=None):
+async def open_environment(config, directory, *, client, containers=None, channel_configs=None):
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     config = deepcopy(config)
     config["sql"] = {"db_type": "sqlite", "database": str(directory / "application.sqlite")}
+    if channel_configs is None:
+        channel_configs = {10: {"channel_id": 10, "timeout": 0.5}}
     engine = create_engine(f"sqlite:///{config['sql']['database']}")
     previous_handler = signal.getsignal(signal.SIGINT)
     try:
@@ -104,8 +107,8 @@ async def open_environment(config, directory, *, client, containers=None):
                         config=config, messages=messages, provider=provider,
                         responses_api=api, session=session, metrics=metrics,
                         conversations=conversations, feedback=feedback, manager=manager,
-                        router=RubberDuckApp(99, {10: {"channel_id": 10, "timeout": 0.5}}, manager, conversations),
-                        ducks=ducks, containers=containers or {},
+                        router=RubberDuckApp(99, channel_configs, manager, conversations),
+                        ducks=ducks, containers=containers or {}, channel_configs=channel_configs,
                     )
                     try:
                         yield app
@@ -122,16 +125,15 @@ async def open_environment(config, directory, *, client, containers=None):
         engine.dispose()
 
 
-def build_duck(app, name):
+def build_duck(app, name, *, channel_id=10):
     definition = app.config["ducks"][name]
-    module, function = definition["builder"].split(":")
-    duck = getattr(import_module(module), function)(
-        name, deepcopy(definition["settings"]), message_handler=app.messages,
+    duck = _build_duck(
+        name, deepcopy(definition), app.config, message_handler=app.messages,
         metrics_handler=app.metrics, responses_api=app.responses_api,
         containers=app.containers, sql_session=app.session,
-        tool_configs=app.config.get("tools", {}), feedback_manager=app.feedback,
+        feedback_manager=app.feedback,
     )
-    app.ducks[10] = duck
+    app.ducks[channel_id] = duck
     return duck
 
 
@@ -141,43 +143,55 @@ def verify_candidate(expected, observed):
             raise AssertionError(f"Candidate {name}: expected {value!r}, observed {observed.get(name)!r}")
 
 
-async def wait_for_turn(app, workflow_id, *, after_event, timeout=120):
+async def wait_for_turn(app, workflow_id, *, after_event, channel_id=None, queue_name="messages", timeout=120):
     async with asyncio.timeout(timeout):
         while True:
             events = app.messages.events[after_event:]
+            if channel_id is not None:
+                events = [event for event in events if event["channel_id"] == channel_id]
             errors = [event for event in events if event["kind"] == "text" and "😵 **Error code" in event["text"]]
             if errors:
                 raise AssertionError(f"Application workflow failed: {errors}")
             if not app.manager.has_workflow(workflow_id):
                 raise AssertionError("Conversation ended before becoming ready for another turn")
             resources = await app.manager.get_resources(workflow_id, None)
-            if events and ("messages", None) in resources and not app.messages.typing_channels:
+            typing = app.messages.typing_channels if channel_id is None else channel_id in app.messages.typing_channels
+            if events and (queue_name, None) in resources and not typing:
                 return [event for event in events if event["kind"] in {"text", "table", "image", "attachment"}]
             await asyncio.sleep(0.001)
 
 
-async def start_conversation(app, duck):
-    app.ducks[10] = duck
-    opener = app.message(10, "hello duck")
-    workflow_id = f"duck-10-{opener['message_id']}"
+async def start_conversation(app, duck, *, channel_id=10, author_id=3, ready_queue="messages"):
+    app.ducks[channel_id] = duck
+    opener = app.message(channel_id, "hello duck", author_id=author_id)
+    workflow_id = f"duck-{channel_id}-{opener['message_id']}"
     cursor = len(app.messages.events)
     await app.router.route_message(opener)
-    await wait_for_turn(app, workflow_id, after_event=cursor)
-    mapping = app.conversations.get(1, 3, 10)
+    async with asyncio.timeout(10):
+        while (mapping := app.conversations.get(1, author_id, channel_id)) is None:
+            await asyncio.sleep(0.001)
+    await wait_for_turn(app, workflow_id, after_event=cursor, channel_id=mapping.thread_id, queue_name=ready_queue)
     marker = next(event for event in app.messages.events[cursor:]
-                  if event.get("text") == STARTED)
+                  if event.get("text") == STARTED and event["channel_id"] == mapping.thread_id)
     result = ConversationResult(
-        DuckContext(1, 10, 3, "<@3>", opener["content"], marker["id"], mapping.thread_id, 0.5),
+        DuckContext(1, channel_id, author_id, opener["author_mention"], opener["content"], marker["id"], mapping.thread_id,
+                    app.channel_configs[channel_id].get("timeout", 60)),
         workflow_id,
     )
     return result
 
 
+async def wait_for_completion(app, result):
+    async with asyncio.timeout(3):
+        while app.manager.has_workflow(result.workflow_id):
+            await asyncio.sleep(0.001)
+
+
 async def send_turn(app, result, text):
     cursor = len(app.messages.events)
     call_cursor = len(app.provider.calls)
-    await app.router.route_message(app.message(result.context.thread_id, text))
-    deliveries = await wait_for_turn(app, result.workflow_id, after_event=cursor)
+    await app.router.route_message(app.message(result.context.thread_id, text, author_id=result.context.author_id))
+    deliveries = await wait_for_turn(app, result.workflow_id, after_event=cursor, channel_id=result.context.thread_id)
     calls = app.provider.calls[call_cursor:]
     notices = []
     if any("error" in call for call in calls):
