@@ -1,4 +1,4 @@
-"""Lifecycle contracts shared by production Standard and Stats ducks."""
+"""Shared lifecycle journeys; duck-independent routing is checked once."""
 
 import asyncio
 
@@ -17,8 +17,7 @@ from tests.drivers.application import (
 pytestmark = pytest.mark.anyio
 
 
-
-async def test_conversation_start(test_app, duck):
+async def test_conversation_lifecycle(test_app, duck):
     result = await start_conversation(test_app, duck)
     mapping, = test_app.session.scalars(select(ConversationThreadModel)).all()
     assert (mapping.guild_id, mapping.entry_channel_id, mapping.user_id) == (1, 10, 3)
@@ -31,35 +30,6 @@ async def test_conversation_start(test_app, duck):
     assert texts[-1]["text"] == getattr(duck, "_introduction", "Hello! How can I help you today?")
     assert not test_app.provider.calls
     assert ("messages", None) in await test_app.manager.get_resources(result.workflow_id, None)
-
-
-async def test_conversation_turns(test_app, duck, model_responses, reply_script):
-    model_responses.extend(reply_script() + reply_script())
-    result = await run_conversation(test_app, duck, ["List datasets.", "Show that again."])
-    assert len(result.turns) == 2
-    assert all(turn for turn in result.turns)
-    assert all(event["channel_id"] == result.context.thread_id for event in result.deliveries)
-    decision_or_turn_calls = [call for call in result.calls if call["request"]["input"][-1]["content"] == "Show that again."]
-    assert len(decision_or_turn_calls) == 1
-    assert "List datasets." in str(decision_or_turn_calls[0]["request"]["input"])
-
-
-async def test_conversation_restart(test_app, duck, model_responses, reply_script):
-    model_responses.extend(reply_script() + reply_script())
-    first = await run_conversation(test_app, duck, ["List datasets."])
-    cursor = len(test_app.messages.events)
-    second = await run_conversation(test_app, duck, ["Fresh question."])
-    assert first.context.thread_id == second.context.thread_id
-    assert first.context.conversation_id != second.context.conversation_id
-    assert not test_app.manager.has_workflow(first.workflow_id)
-    texts = [event["text"] for event in test_app.messages.events[cursor:] if event["kind"] == "text"]
-    assert texts.index(ENDED) < texts.index(STARTED)
-    assert "List datasets." not in str(second.calls[0]["request"]["input"])
-    assert len(test_app.session.scalars(select(ConversationThreadModel)).all()) == 1
-
-
-async def test_conversation_completion(test_app, duck):
-    result = await start_conversation(test_app, duck)
     await wait_for_completion(test_app, result)
     assert not test_app.manager.has_workflow(str(result.context.thread_id))
     assert test_app.messages.events[-1]["text"] == ENDED
@@ -87,11 +57,12 @@ async def test_conversation_records(test_app, duck, model_responses, has_usage, 
         assert (row.user_id, row.parent_channel_id) == (3, 10)
         assert (int(row.input_tokens), int(row.output_tokens)) == (10, 5)
         assert int(row.reasoning_tokens) == 1
+        assert int(row.cached_tokens) == 2
 
 
 @pytest.mark.parametrize("rejection", ["wrong-owner", "unknown-thread", "inactive-thread"])
-async def test_rejected_thread_message(test_app, duck, rejection):
-    result = await start_conversation(test_app, duck)
+async def test_rejected_thread_message(test_app, standard_duck, rejection):
+    result = await start_conversation(test_app, standard_duck)
     channel_id = result.context.thread_id
     author_id = 3
     if rejection == "wrong-owner":
@@ -106,26 +77,19 @@ async def test_rejected_thread_message(test_app, duck, rejection):
     assert test_app.messages.events[cursor:] == []
 
 
-async def test_provider_retry(test_app, duck, model_responses, reply_script):
+async def test_provider_retry(test_app, standard_duck, model_responses):
     overload = InternalServerError(
         "overloaded", response=httpx.Response(503, request=httpx.Request("POST", "https://provider.test")),
         body={"error": {"code": "server_is_overloaded"}},
     )
-    model_responses.extend([overload, *reply_script()])
-    result = await run_conversation(test_app, duck, ["List datasets."])
+    model_responses.extend([overload, response("A useful reply.")])
+    result = await run_conversation(test_app, standard_duck, ["List datasets."])
     notices = result.notices
     assert len(notices) == 1
     assert notices[0]["channel_id"] == result.context.thread_id
     assert result.deliveries
     assert result.calls[0]["error"] is overload
     assert len(test_app.session.scalars(select(UsageModel)).all()) == len(result.calls) - 1
-
-
-async def test_cached_token_records(test_app, duck, model_responses, reply_script):
-    model_responses.extend(reply_script())
-    await run_conversation(test_app, duck, ["List datasets."])
-    usage = test_app.session.scalars(select(UsageModel)).all()
-    assert usage and all(int(row.cached_tokens) == 2 for row in usage)
 
 
 async def test_workflow_error(test_app, duck, model_responses):
@@ -165,7 +129,7 @@ async def test_two_ducks_and_two_owners_share_the_application(test_app, standard
         assert rows and {row.user_id for row in rows} == {result.context.author_id}
 
 
-async def test_restart_cancels_an_in_progress_turn(test_app, duck, model_responses, reply_script, monkeypatch):
+async def test_conversation_restart(test_app, duck, model_responses, reply_script, monkeypatch):
     started, cancelled = asyncio.Event(), asyncio.Event()
     client = test_app.provider.client
     create = client.create
@@ -177,8 +141,9 @@ async def test_restart_cancels_an_in_progress_turn(test_app, duck, model_respons
         finally:
             cancelled.set()
 
+    model_responses.extend(reply_script())
+    first = await run_conversation(test_app, duck, ["Completed old question"])
     monkeypatch.setattr(client, "create", blocked_completion)
-    first = await start_conversation(test_app, duck)
     await test_app.router.route_message(test_app.message(first.context.thread_id, "Pending old question"))
     async with asyncio.timeout(3):
         await started.wait()
@@ -188,15 +153,18 @@ async def test_restart_cancels_an_in_progress_turn(test_app, duck, model_respons
     await wait_for_completion(test_app, first)
     assert not test_app.manager.has_workflow(first.workflow_id)
     assert first.context.thread_id == second.context.thread_id
+    assert first.context.conversation_id != second.context.conversation_id
+    assert len(test_app.session.scalars(select(ConversationThreadModel)).all()) == 1
     texts = [event.get("text") for event in test_app.messages.events[cursor:]]
     assert texts.index(ENDED) < texts.index(STARTED)
     monkeypatch.setattr(client, "create", create)
     model_responses.extend(reply_script())
     await send_turn(test_app, second, "A new question")
     assert "Pending old question" not in str(second.calls[0]["request"]["input"])
+    assert "Completed old question" not in str(second.calls[0]["request"]["input"])
 
 
-async def test_concurrent_openers_leave_one_active_conversation(test_app, duck):
+async def test_concurrent_openers_leave_one_active_conversation(test_app, standard_duck):
     first, second = test_app.message(10, "hello duck"), test_app.message(10, "hello duck")
     await asyncio.gather(test_app.router.route_message(first), test_app.router.route_message(second))
     async with asyncio.timeout(3):

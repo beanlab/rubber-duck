@@ -28,7 +28,6 @@ from evaluation.results import (
 from evaluation.reporting.report import concise_console_summary, write_report
 from src.workflows.standard_duck.standard_duck_workflow import build_standard_agent
 from src.gen_ai.ai_responses import Agent, ResponsesAPI
-from src.gen_ai.jev_responses import JevAPI
 from src.utils.config_loader import load_configuration
 from evaluation.standard_duck.config import (
     case_configuration,
@@ -97,7 +96,7 @@ async def run_experiment(
     ):
         responses_api = ResponsesAPI(application_config["ai_completion_retry_protocol"], client)
         selector = CriterionDecisionEvaluator(
-            JevAPI(jev_client),
+            jev_client,
             model=jev_model,
         )
         for case in cases:
@@ -242,33 +241,6 @@ def main() -> int:
         print(f"Experiment error: {exception}", file=sys.stderr)
         return 2
     return 1 if any(trial.error is not None for trial in results.trials) else 0
-
-
-# Load and validate optional run inputs without discarding standalone defaults.
-def load_inputs(path: Path | None = None) -> dict:
-    ...
-
-
-# Freeze selected cases, resolved candidates, repetitions, and permitted pytest settings.
-def create_plan(test_ids: list[str], candidates: list[dict], repetitions: int) -> dict:
-    ...
-
-
-# Reject collection that differs from the fixed population requested by the experiment.
-def validate_collection(expected: list[str], collected: list[str]) -> None:
-    ...
-
-
-# Run or collect pytest in an owned child process with explicit settings and a deadline.
-def run_pytest(
-    test_ids: list[str],
-    inputs: dict,
-    output_dir: Path,
-    *,
-    timeout: float,
-    collect_only: bool = False,
-) -> dict:
-    ...
 
 
 if __name__ == "__main__":

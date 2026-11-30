@@ -1,4 +1,4 @@
-"""Isolated production-stage checks using scripted and live provider clients."""
+"""Live prompt capabilities and deterministic stage-output validation."""
 
 import ast
 
@@ -8,8 +8,8 @@ from pydantic import ValidationError
 from src.duck_protocols import DuckContext
 from src.gen_ai.ai_responses import GenAIException
 from tests.drivers.quest import run_in_workflow
-from tests.drivers.provider import PROVIDERS, response
-from .assertions import assert_text, read_scalar
+from tests.drivers.provider import response
+from .assertions import read_scalar
 from .fakes import decision
 
 pytestmark = pytest.mark.anyio
@@ -20,7 +20,8 @@ def context():
     return DuckContext(1, 10, 3, "<@3>", "", 4, 5, 1)
 
 
-@pytest.mark.parametrize("provider_client", PROVIDERS, indirect=True)
+@pytest.mark.prompt_eval
+@pytest.mark.parametrize("provider_client", ["live"], indirect=True)
 @pytest.mark.parametrize("turns, expected", [
     pytest.param([{"role": "user", "content": "Make a histogram of calories from the cereal dataset."}],
                  decision("histogram calories cereal"), id="ready-histogram"),
@@ -32,56 +33,60 @@ def context():
         {"role": "user", "content": "Calories."},
     ], decision("mean calories cereal"), id="follow-up-history"),
 ])
-async def test_decision(test_app, stats_duck, model_responses, context, turns, expected):
-    model_responses.append(response(expected))
+async def test_decision(test_app, stats_duck, context, turns, expected):
     result = await run_in_workflow(stats_duck._decide, context, turns, sql_session=test_app.session)
     assert result["analysis_requested"] == expected["analysis_requested"]
     field = "analysis_description" if expected["analysis_requested"] else "missing_information"
-    assert_text(result[field] or "", {"contains_all": expected[field].split()})
+    for word in expected[field].split():
+        assert word.casefold() in (result[field] or "").casefold()
     assert test_app.provider.calls[0]["request"]["input"] == turns
 
 
-@pytest.mark.parametrize("provider_client", PROVIDERS, indirect=True)
+@pytest.mark.prompt_eval
+@pytest.mark.parametrize("provider_client", ["live"], indirect=True)
 @pytest.mark.parametrize("description, expected_order", [
     ("Create a histogram of calories from the cereal dataset.",
      {"plot": "seaborn.histplot", "data": "cereal.csv", "args": {"x": "calories"}}),
     ("List the available datasets.", {"action": "list_datasets", "data": None}),
 ])
-async def test_order(test_app, stats_duck, model_responses, context, description, expected_order):
-    model_responses.append(response(expected_order))
+async def test_order(test_app, stats_duck, context, description, expected_order):
     result = await run_in_workflow(stats_duck._order_from_menu, context, description, sql_session=test_app.session)
     assert result == expected_order
 
 
-@pytest.mark.parametrize("provider_client", PROVIDERS, indirect=True)
-async def test_generated_code(test_app, stats_duck, model_responses, context, mean_order, mean_code):
-    model_responses.append(response(mean_code))
+@pytest.mark.prompt_eval
+@pytest.mark.parametrize("provider_client", ["live"], indirect=True)
+async def test_generated_code(test_app, stats_duck, context, mean_order):
     code = await run_in_workflow(stats_duck._generate_code, context, mean_order, sql_session=test_app.session)
     ast.parse(code)
-    assert_text(code, {"contains_all": ["cereal.csv", "calories", "mean", "print"], "excludes": ["```"]})
+    for term in ["cereal.csv", "calories", "mean", "print"]:
+        assert term in code.casefold()
+    assert "```" not in code
     assert not test_app.containers["stats-python-sandbox"].executions
 
 
-@pytest.mark.parametrize("provider_client", PROVIDERS, indirect=True)
+@pytest.mark.prompt_eval
+@pytest.mark.parametrize("provider_client", ["live"], indirect=True)
 @pytest.mark.docker
-async def test_coder(test_app, stats_duck, sandbox, model_responses, context, mean_order, mean_code):
-    model_responses.append(response(mean_code))
+async def test_coder(test_app, stats_duck, sandbox, context, mean_order):
     artifacts = await run_in_workflow(stats_duck._handle_code_execution_order, context, mean_order, sql_session=test_app.session)
     deliveries = [{"kind": artifact["type"], "text": artifact["content"]} for artifact in artifacts]
     assert read_scalar(deliveries) == pytest.approx(140)
     assert 1 <= len(sandbox.executions) <= 2
 
 
-@pytest.mark.parametrize("provider_client", PROVIDERS, indirect=True)
-async def test_clarification_prompt(test_app, stats_duck, model_responses, context):
-    model_responses.append(response("Which dataset and variable should I use?"))
+@pytest.mark.prompt_eval
+@pytest.mark.parametrize("provider_client", ["live"], indirect=True)
+async def test_clarification_prompt(test_app, stats_duck, context):
     history = [{"role": "user", "content": "Make a histogram."}]
     result = await run_in_workflow(
         stats_duck._help_user_towards_a_decision,
         context, history, "Ask for the dataset and variable.",
         sql_session=test_app.session,
     )
-    assert_text(result["result"], {"contains_all": ["dataset", "variable"], "question": True})
+    assert "dataset" in result["result"].casefold()
+    assert "variable" in result["result"].casefold()
+    assert "?" in result["result"]
     request = test_app.provider.calls[0]["request"]
     assert request["input"][0] == history[0]
     assert "dataset and variable" in request["input"][-1]["content"]

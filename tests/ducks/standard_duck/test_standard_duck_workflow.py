@@ -19,6 +19,8 @@ pytestmark = pytest.mark.anyio
 async def test_prompt_evaluation_matches_production_history(test_app, standard_duck, model_responses):
     model_responses.extend([response("A variable binds a name to a value."), response("Yes.")])
     result = await run_conversation(test_app, standard_duck, ["Explain variables.", "Can the value change?"])
+    assert len(result.turns) == 2 and all(result.turns)
+    assert all(event["channel_id"] == result.context.thread_id for event in result.deliveries)
     first = result.calls[0]["request"]
     assert first["input"] == build_tutor_history([{"role": "student", "message": "Explain variables."}])
     assert first["tools"] == []

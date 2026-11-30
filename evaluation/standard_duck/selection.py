@@ -2,9 +2,7 @@
 
 from collections.abc import Mapping
 
-from typesafe_sdk import Choice, ChoiceAnswer, JSONContent
-
-from src.gen_ai.jev_responses import JevAPI, JevResponse
+from typesafe_sdk import AsyncTypeSafeClient, Choice, ChoiceAnswer, JSONContent, SystemOneResponse
 
 from evaluation.standard_duck.types import (
     ApplicabilityOutcome,
@@ -30,10 +28,10 @@ class CriterionDecisionEvaluator:
 
     def __init__(
         self,
-        jev_api: JevAPI,
+        client: AsyncTypeSafeClient,
         model: str,
     ) -> None:
-        self._jev_api = jev_api
+        self._client = client
         self._model = model
 
     async def evaluate(
@@ -52,7 +50,7 @@ class CriterionDecisionEvaluator:
         }
         selection_response = None
         if selection_questions:
-            selection_response = await self._jev_api.assess(
+            selection_response = await self._client.system_one(
                 state=_jev_state(context, evaluator_prompt),
                 questions=selection_questions,
                 model=self._model,
@@ -76,7 +74,7 @@ class CriterionDecisionEvaluator:
             f"{GRADE_PREFIX}{name}": _grade_question(test)
             for name, test in evaluated_tests.items()
         }
-        grade_response = await self._jev_api.assess(
+        grade_response = await self._client.system_one(
             state=_jev_state(context, evaluator_prompt),
             questions=grade_questions,
             model=self._model,
@@ -91,7 +89,7 @@ class CriterionDecisionEvaluator:
             for name in evaluated_tests
         }
         return {
-            "model": grade_response["usage"]["model"],
+            "model": grade_response.model,
             "tests": results,
             "selection": selection,
             "summary": _summarize(results),
@@ -152,7 +150,7 @@ def _grade_question(
 
 
 def _select_tests(
-    response: JevResponse | None,
+    response: SystemOneResponse | None,
     tests: dict[str, RubberDuckTestConfig],
 ) -> TestSelection:
     selected: list[str] = []
@@ -200,7 +198,7 @@ def _applicability_outcome(choice: str) -> ApplicabilityOutcome:
 
 
 def _test_result(
-    response: JevResponse,
+    response: SystemOneResponse,
     question_name: str,
     suite: TestSuite,
 ) -> JevTestResult:
@@ -214,9 +212,9 @@ def _test_result(
     }
 
 
-def _choice_answer(response: JevResponse, question_name: str) -> ChoiceAnswer:
+def _choice_answer(response: SystemOneResponse, question_name: str) -> ChoiceAnswer:
     try:
-        answer = response["answers"][question_name]
+        answer = response.answers[question_name]
     except KeyError as error:
         raise RuntimeError(
             f"JEV did not return an answer for {question_name!r}"

@@ -22,7 +22,6 @@ from typesafe_sdk import AsyncTypeSafeClient
 
 from src.workflows.standard_duck.standard_duck_workflow import build_standard_agent
 from src.gen_ai.ai_responses import ResponsesAPI
-from src.gen_ai.jev_responses import JevAPI
 from evaluation.standard_duck.config import case_configuration, load_evaluation_suite
 from evaluation.standard_duck.responses import evaluate_next_response
 from evaluation.standard_duck.console import (
@@ -78,7 +77,7 @@ async def test_prompt_response(
             agent=agent,
             responses_api=ResponsesAPI(application_config["ai_completion_retry_protocol"], client),
             jev_evaluator=CriterionDecisionEvaluator(
-                JevAPI(jev_client),
+                jev_client,
                 model=config.get("jev_model", "jev-latest"),
             ),
             rubber_duck_tests=SUITE.rubber_duck_tests,

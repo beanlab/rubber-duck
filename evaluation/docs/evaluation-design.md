@@ -13,9 +13,10 @@ contracts, not implemented capabilities.
 | Standard response evaluation | Implemented fixed-prefix generation through the production Standard builder and ResponsesAPI, with ordinary message history and OpenAI/JEV grading |
 | Existing experiment CLI | Implemented sequential Standard response repetitions and report output; it calls that helper directly, not pytest |
 | Stats stage/workflow cases | Implemented through real routing, Quest, SQLite, and known-data execution; scripted cases execute trusted local Python, while live execution requires Docker |
-| Discord conversation tests | Standard and Stats conversation cases launch the real app. Stats cases request dataset listing, rows, analysis and a PNG; attachment bytes are checked directly. Debugging Practice is explicitly skipped. Consult run results for current live verification |
+| Discord conversation tests | Standard and Stats conversation cases launch the real app. Stats cases request dataset listing, rows, analysis and a PNG; attachment bytes are checked directly. One parametrized test covers the supported Standard/Stats configurations. The unsupported Debugging placeholder has been removed. Consult run results for current live verification |
 | Shared local application/message drivers and common lifecycle checks | Implemented; startup, turns, restart, closure, routing rejection, SQL metrics, retries, errors, and driver contracts |
 | Prompt injection | Test setup stages candidate files during unchanged production construction; tests verify actual outbound instructions |
+| Simplification boundary | One Standard generation/selection/grading flow; direct JEV SDK calls; plain Markdown E2E assessors; no declaration-only experiment APIs |
 | Controlled prompt-comparison orchestration | Planned; experiment manifests, pytest subprocess orchestration, persistent evidence, and comparison APIs remain unimplemented |
 
 Use [package usage](../README.md) and [test instructions](../../tests/DOCS.md) for
@@ -219,10 +220,9 @@ These are normal-functionality journeys. Shared lifecycle, Standard workflow, an
 
 | Owner and test | Ordinary journey | Required evidence and checks |
 |---|---|---|
-| Shared `test_conversation_lifecycle.test_conversation_start` | Open either duck from its configured channel | Production duck selected; one thread mapping with the correct owner; join link, start marker, and greeting; context uses the start-marker message ID; no analysis response to the opener |
-| Shared `test_conversation_lifecycle.test_conversation_turns` | Ask a question, then a follow-up | Both messages route to the running conversation; replies reach its thread; second request contains prior user and assistant history |
+| Shared `test_conversation_lifecycle.test_conversation_lifecycle` | Open either duck from its configured channel | Production duck selected; one thread mapping with the correct owner; join link, start marker, and greeting; context uses the start-marker message ID; no analysis response to the opener |
 | Shared `test_conversation_lifecycle.test_conversation_restart` | Reopen from the entry channel | Stored thread reused; previous conversation stopped; fresh conversation greeted with a new start-marker ID; no two active consumers for the thread |
-| Shared `test_conversation_lifecycle.test_conversation_completion` | Stop sending messages | Application timeout completes the workflow, sends the current “ended” marker, and hands the conversation identifiers to the feedback manager; configured review targets receive a queued record |
+| Shared `test_conversation_lifecycle.test_conversation_lifecycle` | Stop sending messages | Application timeout completes the workflow, sends the current “ended” marker, and hands the conversation identifiers to the feedback manager; configured review targets receive a queued record |
 | Shared `test_conversation_lifecycle.test_conversation_records` | Complete an exchange | SQL has actual user/assistant messages and per-stage usage under the right user and start-marker conversation ID |
 | Standard `test_standard_duck_workflow.test_prompt_evaluation_matches_production_history` | Explain a concept, then answer a follow-up | Scripted provider receives the accumulated history; actual replies are delivered in order |
 | Standard `test_responses.test_response` | Answer one question using fixed prior history | Live production agent; response satisfies common and case-specific criteria against reference facts |
@@ -241,7 +241,7 @@ These are normal-functionality journeys. Shared lifecycle, Standard workflow, an
 
 Standard workflow tests now verify the greeting/seed, normal assistant history, evaluation-input parity, empty-result suppression, recording, and returned history. Shared lifecycle tests cover usage, retries, timeout closure, fresh conversations, multiple owners/ducks, concurrent openers, and restarting a running turn. Current provider tests cover the ResponsesAPI tool loop separately; configured Standard agents do not enable tools.
 
-Shared journey tests use the existing duck fixtures through one small selection fixture; they are parametrized for both ducks. Duck-specific workflow tests add their own behavioral assertions rather than repeat shared thread-startup checks everywhere. YAML case IDs above name the intended Rubber cases, not additional Python functions or already-authored case data.
+Shared lifecycle, restart, recording, and error journeys use the existing selection fixture for both ducks. Duck-independent router and concurrent-opener checks run once with a real Standard duck. Stage prompt probes use live models; scripted workflow tests cover their deterministic behavior. Duck-specific workflow tests add their own behavioral assertions rather than repeat shared thread-startup checks everywhere. YAML case IDs above name the intended Rubber cases, not additional Python functions or already-authored case data.
 
 `run_conversation` is a convenience for fixed turns, not the only way to test the application. Startup, restart, and closure tests use the environment's real router and workflow manager directly and observe readiness with `wait_for_turn`. A branching learner can do the same in ordinary Python. No new YAML action language or generic workflow interpreter is needed.
 
@@ -328,7 +328,7 @@ Use three terms consistently:
 
 Adding an ordinary case means appending a Rubber YAML entry or a Stats parameter row. Neither requires a registration entry, an experiment change, or another copy of the evaluation logic. Add a new pytest function when the behavior being tested needs different execution or assertions.
 
-The examples below describe the proposed authoring experience, not an implemented API. The existing Standard response evaluator still uses its three YAML files under `configs/`; the simplified workflow-case loader is a signature, so these examples do not imply a completed schema migration. Rubber's YAML keeps familiar fields where useful. Stats uses the implemented shared setup and native pytest parameters described in its workflow map.
+The examples below describe the proposed authoring experience, not an implemented API. The existing Standard response evaluator still uses its three YAML files under `configs/`; the simplified workflow-case loader is only a design example, so these examples do not imply a completed schema migration. Rubber's YAML keeps familiar fields where useful. Stats uses the implemented shared setup and native pytest parameters described in its workflow map.
 
 ### Rubber: add a response case
 
@@ -600,15 +600,15 @@ Folder names identify the subject; filenames identify response or workflow scope
 
 ```text
 evaluation/
-  experiment.py             Existing CLI and planned pytest experiment orchestration
-  results.py                Artifacts, usage collection, planned incremental events/comparisons
-  grading.py                Semantic graders and assessment contracts
+  experiment.py             YAML CLI for repeated Standard response evaluations
+  results.py                Implemented result artifacts and usage collection
+  grading.py                Conversation history formatting and final assessment
   pricing.py                Token costs and usage aggregation
   config.py                 Experiment specification validation
   standard_duck/
-    responses.py            Existing Standard response evaluation pipeline
+    responses.py            Generate, select criteria, grade, and summarize one response
     config.py               Existing response-suite YAML loading
-    selection.py            Criterion selection and comparison grading
+    selection.py            Criterion selection/comparison through the TypeSafe SDK
     types.py                Response evaluation contracts
     console.py              Response evaluation console output
   reporting/                Reports, summaries, and charts
@@ -652,14 +652,14 @@ tests/
       fixtures.py                     Stats data, prompt staging, and sandbox ownership
       test_fixtures.py                 Prompt overrides and fixture resource cleanup
       conftest.py                     Stats parameter inputs
-      assertions.py                   Numerical/text oracles
+      assertions.py                   Finite, unambiguous numerical result checks
       fakes.py                        Scripted Stats responses
   e2e/
     application.py                    Real process lifecycle and cleanup
     learner.py                        Simulated Discord student
     messages.py                       Discord send/receive behavior
     usage.py                          SQL usage lookup for the real conversation
-    test_duck_conversations.py         Live application journeys
+    test_duck_conversations.py         Parametrized Standard/Stats Discord journeys
     test_application.py               Offline config/lifecycle checks
     test_learner.py                   Offline learner checks
     scenarios/                        Learner instructions
@@ -717,7 +717,7 @@ Future experiment behavior needs ordinary component tests when implemented:
 validate candidate/case inputs, count attempted and incomplete runs correctly,
 preserve saved evidence, and validate grader output. Add bounded subprocess checks
 only when the experiment runner actually owns subprocess execution. These remain
-design requirements rather than skipped test functions.
+design requirements rather than skipped test functions or placeholder APIs in executable modules.
 
 Scripted provider/judge responses establish plumbing, not prompt quality. Real
 container execution on known data establishes numerical/artifact behavior. Live

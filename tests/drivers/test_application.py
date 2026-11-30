@@ -11,7 +11,7 @@ import pytest
 
 from src.utils.message_utils import wait_for_message
 from .application import (
-    build_duck, open_environment, send_turn, start_conversation, verify_candidate, wait_for_turn,
+    build_duck, open_environment, send_turn, start_conversation, wait_for_turn,
 )
 from .provider import ScriptedClient, response
 
@@ -82,15 +82,6 @@ async def test_environment_cleanup(application_config, tmp_path, fail_during_set
             ).fetchone()
         assert json.loads(blob)[0]["conversation_id"] == result.context.conversation_id
     assert signal.getsignal(signal.SIGINT) == previous_handler
-
-
-@pytest.mark.parametrize("observed, fails", [({"model": "candidate"}, False), ({}, True), ({"model": "wrong"}, True)])
-async def test_candidate_verification(observed, fails):
-    if fails:
-        with pytest.raises(AssertionError, match="Candidate model"):
-            verify_candidate({"model": "candidate"}, observed)
-    else:
-        verify_candidate({"model": "candidate"}, observed)
 
 
 async def test_turn_readiness(test_app):

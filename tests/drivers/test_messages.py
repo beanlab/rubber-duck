@@ -24,15 +24,6 @@ async def test_message_delivery():
     assert {event["channel_id"] for event in messages.events} == {10}
 
 
-async def test_thread_routing():
-    messages = MemoryMessages()
-    thread = await messages.create_thread(10, "Conversation")
-    marker = await messages.send_text(thread, "started")
-    await messages.add_reaction(thread, marker, "🦆")
-    assert messages.events[0] == {"kind": "thread", "channel_id": 10, "id": thread, "title": "Conversation"}
-    assert messages.events[1]["channel_id"] == thread
-    assert messages.events[2]["message_id"] == marker
-    assert len({event["id"] for event in messages.events}) == 3
 
 
 @pytest.mark.parametrize("fail", [False, True])

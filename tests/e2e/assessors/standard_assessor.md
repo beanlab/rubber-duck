@@ -4,17 +4,11 @@ Use the tester conversation prompt as a blueprint for the situations that should
 
 A passing conversation must demonstrate the following:
 
-{{assessor}}
 - When the tester asks for an explanation of Python variables, the duck provides a directed explanation experience suited to the skill level the tester claims to have.
-{{/assessor}}
 
-{{assessor}}
 - When the tester asks a clarification question about that explanation, the duck addresses that clarification meaningfully.
-{{/assessor}}
 
-{{assessor}}
 - After the final answer and a period of inactivity, the duck sends its conversation-ended marker.
-{{/assessor}}
 
 ## Output Contract
 

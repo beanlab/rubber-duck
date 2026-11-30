@@ -79,12 +79,12 @@ async def test_generates_once_and_runs_each_configured_test(
 
     result = await run_in_workflow(
         evaluate_next_response,
-            client=client,
-            config=config,
-            transcript=prefix,
-            agent=agent,
-            responses_api=ResponsesAPI({"max_retries": 0, "delay": 0, "backoff": 1}, client),
-            rubber_duck_tests=rubber_duck_tests,
+        client=client,
+        config=config,
+        transcript=prefix,
+        agent=agent,
+        responses_api=ResponsesAPI({"max_retries": 0, "delay": 0, "backoff": 1}, client),
+        rubber_duck_tests=rubber_duck_tests,
     )
 
     assert result["transcript"][-1] == {
@@ -147,6 +147,33 @@ async def test_generates_once_and_runs_each_configured_test(
 
     print_prompt_summary([result])
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("names", [None, [], ["accuracy", "accuracy"], ["unrequested"]],
+                         ids=["no-output", "missing", "duplicate", "unknown"])
+async def test_invalid_judge_results_are_rejected(names):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    parsed = None if names is None else CombinedEvaluationResult.model_validate({
+        "results": [
+            {"name": name, "rating": "pass", "evidence": [], "rationale": "Check"}
+            for name in names
+        ],
+    })
+    client = FakeOpenAIClient()
+    client.parse = AsyncMock(return_value=SimpleNamespace(output_parsed=parsed, model="judge"))
+    with pytest.raises(RuntimeError, match="no test results|exactly once"):
+        await run_in_workflow(
+            evaluate_next_response,
+            client=client,
+            config={"evaluator_model": "judge", "evaluator_prompt": "Grade accuracy",
+                    "standard_tests": {"accuracy": {"pass_condition": "Correct"}}},
+            transcript=[{"role": "student", "message": "A question"}],
+            agent=Agent(name="standard", model="test-model", prompt="Tutor prompt"),
+            responses_api=ResponsesAPI({"max_retries": 0, "delay": 0, "backoff": 1}, client),
+        )
 
 
 @pytest.mark.anyio

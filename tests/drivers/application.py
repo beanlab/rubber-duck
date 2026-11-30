@@ -137,12 +137,6 @@ def build_duck(app, name, *, channel_id=10):
     return duck
 
 
-def verify_candidate(expected, observed):
-    for name, value in expected.items():
-        if name not in observed or observed[name] != value:
-            raise AssertionError(f"Candidate {name}: expected {value!r}, observed {observed.get(name)!r}")
-
-
 async def wait_for_turn(app, workflow_id, *, after_event, channel_id=None, queue_name="messages", timeout=120):
     async with asyncio.timeout(timeout):
         while True:

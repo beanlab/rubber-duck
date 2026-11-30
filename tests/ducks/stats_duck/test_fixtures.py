@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 
 from src.duck_protocols import DuckContext
-from tests.drivers.application import verify_candidate
 from tests.drivers.quest import run_in_workflow
 from tests.drivers.python_execution import LocalPython
 from tests.drivers.provider import response
@@ -40,7 +39,7 @@ async def test_prompt_overrides(test_app, model_responses, tmp_path, stage, oper
     context = DuckContext(1, 10, 3, "<@3>", "", 4, 5, 1)
     await run_in_workflow(getattr(duck, operation), context, *args, sql_session=test_app.session)
     request = test_app.provider.calls[0]["request"]
-    verify_candidate({"model": settings["agent"]["engine"]}, request)
+    assert request["model"] == settings["agent"]["engine"]
     assert "BASE PROMPT CANDIDATE" in request["instructions"]
     assert f"STAGE CANDIDATE {stage}" in request["instructions"]
     assert "stage_prompt_files" not in original["ducks"]["stats-duck"]["settings"]

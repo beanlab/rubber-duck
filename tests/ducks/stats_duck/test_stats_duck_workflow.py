@@ -161,6 +161,7 @@ async def test_follow_up_workflow(test_app, stats_duck, model_responses, mean_or
         "Calculate the mean calories in the cereal dataset.", "Now calculate the median instead.",
     ])
     assert [read_scalar(turn) for turn in result.turns] == pytest.approx([140, 120])
+    assert all(event["channel_id"] == result.context.thread_id for event in result.deliveries)
     follow_up = result.calls[3]["request"]["input"]
     assert follow_up[0]["content"].startswith("Calculate the mean")
     assert "140" in follow_up[1]["content"]
@@ -188,8 +189,12 @@ async def test_cache_reuse(test_app, stats_duck, sandbox, model_responses, mean_
     assert events[-1]["conversation_id"] == str(restarted.context.conversation_id)
 
 
-@pytest.mark.parametrize("first_code", ["raise ValueError('broken')", "pass", "open('unsupported.bin','wb').write(b'ignored')"])
-@pytest.mark.parametrize("repair_succeeds", [True, False])
+@pytest.mark.parametrize("first_code, repair_succeeds", [
+    ("raise ValueError('broken')", True),
+    ("pass", True),
+    ("open('unsupported.bin','wb').write(b'ignored')", True),
+    ("raise ValueError('broken')", False),
+])
 async def test_code_repair(test_app, stats_duck, sandbox, model_responses, mean_order, mean_code, first_code, repair_succeeds):
     model_responses.extend(analysis_responses(mean_order, first_code))
     model_responses.append(response(mean_code if repair_succeeds else "raise ValueError('still broken')"))
@@ -246,3 +251,4 @@ async def test_analysis_retry(test_app, stats_duck, model_responses, mean_order,
     assert len(result.successful_calls) == 3
     assert len(test_app.session.scalars(select(UsageModel)).all()) == 3
     assert result.notices[0] in test_app.messages.events
+    assert result.notices[0]["channel_id"] == result.context.thread_id

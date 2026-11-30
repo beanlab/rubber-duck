@@ -5,10 +5,10 @@ startup, routing, conversation lifecycle, then the Stats turn loop. Each diagram
 follows production execution. **The Test line inside a node names the test that
 will verify that step.** Test annotations are not extra application calls.
 
-The shared local drivers and Stats tests shown here are implemented. Scripted
-cases run by default. The same calculation, artifact, clarification, and stage
-tests have live-provider variants marked `prompt_eval`; these require
-`--run-live`. Live generated Python runs only in the production Docker sandbox.
+The shared local drivers and Stats tests shown here are implemented. Workflow
+cases use scripted responses by default and offer live-provider variants. The
+isolated decision/order/coder/clarification prompt probes always use live models.
+All live cases are marked `prompt_eval` and require `--run-live`. Live generated Python runs only in the production Docker sandbox.
 Scripted cases execute trusted test code in a local subprocess. Neither local
 path establishes Discord gateway behavior.
 
@@ -27,8 +27,8 @@ To keep function names readable in the diagrams, these prefixes identify files:
 ## 1. Application startup, routing, and conversation lifecycle
 
 This is the Stats path through the general application's flow. The two live
-Stats tests are implemented: `live.test_gen_stats_duck_conversation` and
-`live.test_cs_stats_duck_conversation`. Their startup/delivery checks are smoke
+Stats tests are implemented: `live.test_duck_conversation[stats-duck]` and
+`live.test_duck_conversation[cs-stats-duck]`. Their startup/delivery checks are smoke
 coverage, not exhaustive tests of configuration, filtering, or Discord behavior.
 
 Local workflow tests enter at `RubberDuckApp.route_message`, after constructing
@@ -37,24 +37,24 @@ Their outgoing messages go through `MemoryMessages` instead of Discord. Producti
 
 ```mermaid
 flowchart TD
-    Boot["Start src.main.main()<br/>Build services, Stats duck, and Quest manager<br/>Test: live.test_gen_stats_duck_conversation"]
+    Boot["Start src.main.main()<br/>Build services, Stats duck, and Quest manager<br/>Test: live.test_duck_conversation[stats-duck]"]
     Gateway["DiscordBot.start() / on_message()<br/>Filter and convert incoming messages<br/>Tests: gateway.test_message_filter_and_conversion"]
     Local["Local user driver<br/>application.run_conversation()<br/>Used by shared and Stats workflow tests"]
     Route{"RubberDuckApp.route_message()<br/>Message location?"}
     Command["Admin command workflow<br/>Tests: tests/test_rubber_duck_app.py<br/>tests/commands/test_command.py"]
-    Orch["DuckOrchestrator.__call__()<br/>Quest starts duck-orchestrator workflow<br/>Test: shared.test_conversation_start"]
-    Thread["Find or create saved thread<br/>_setup_thread() / SetupConversationThread.__call__()<br/>Test: shared.test_conversation_start"]
-    Restart["Stop and await prior conversation<br/>DuckOrchestrator.stop_conversation()<br/>Tests: shared.test_conversation_restart<br/>shared.test_restart_cancels_an_in_progress_turn"]
-    Alias["Register thread alias; build DuckContext<br/>DuckOrchestrator.__call__()<br/>Test: shared.test_conversation_start"]
-    Greeting["Send start marker and assign conversation ID<br/>_run_duck() calls StatsDuckWorkflow.__call__()<br/>Send Stats introduction; start empty history<br/>Test: shared.test_conversation_start"]
-    Wait["Wait for thread message<br/>wait_for_message() / Quest messages queue<br/>Tests: shared.test_conversation_turns<br/>shared.test_conversation_completion"]
-    Owner{"Saved thread and correct owner?<br/>Accepted path: shared.test_conversation_turns<br/>Rejected path: shared.test_rejected_thread_message"}
-    Active{"Thread alias active?<br/>Accepted path: shared.test_conversation_turns<br/>Rejected path: shared.test_rejected_thread_message"}
+    Orch["DuckOrchestrator.__call__()<br/>Quest starts duck-orchestrator workflow<br/>Test: shared.test_conversation_lifecycle"]
+    Thread["Find or create saved thread<br/>_setup_thread() / SetupConversationThread.__call__()<br/>Test: shared.test_conversation_lifecycle"]
+    Restart["Stop and await prior conversation<br/>DuckOrchestrator.stop_conversation()<br/>Test: shared.test_conversation_restart"]
+    Alias["Register thread alias; build DuckContext<br/>DuckOrchestrator.__call__()<br/>Test: shared.test_conversation_lifecycle"]
+    Greeting["Send start marker and assign conversation ID<br/>_run_duck() calls StatsDuckWorkflow.__call__()<br/>Send Stats introduction; start empty history<br/>Test: shared.test_conversation_lifecycle"]
+    Wait["Wait for thread message<br/>wait_for_message() / Quest messages queue<br/>Tests: stats.test_follow_up_workflow<br/>shared.test_conversation_lifecycle"]
+    Owner{"Saved thread and correct owner?<br/>Accepted path: stats.test_follow_up_workflow<br/>Rejected path: shared.test_rejected_thread_message"}
+    Active{"Thread alias active?<br/>Accepted path: stats.test_follow_up_workflow<br/>Rejected path: shared.test_rejected_thread_message"}
     Ignore["Ignore message"]
-    Queue["Send message to workflow queue<br/>Quest.send_event()<br/>Test: shared.test_conversation_turns"]
+    Queue["Send message to workflow queue<br/>Quest.send_event()<br/>Test: stats.test_follow_up_workflow"]
     Duck["Stats processes one user turn<br/>Expanded in diagrams 2 and 3<br/>Tests: stats.test_analysis_workflow and other journeys"]
-    End["Return history; close thread alias<br/>Send conversation-ended marker<br/>Test: shared.test_conversation_completion"]
-    Feedback["FeedbackManager.remember_conversation()<br/>Queue record only for configured review targets<br/>Test: shared.test_conversation_completion"]
+    End["Return history; close thread alias<br/>Send conversation-ended marker<br/>Test: shared.test_conversation_lifecycle"]
+    Feedback["FeedbackManager.remember_conversation()<br/>Queue record only for configured review targets<br/>Test: shared.test_conversation_lifecycle"]
     Error["DuckOrchestrator._run_duck() catches duck error<br/>Send error-code message, then normal closure<br/>Test: shared.test_workflow_error"]
 
     Boot --> Gateway --> Route
@@ -78,13 +78,13 @@ These are assertions over that application path, not replacement implementations
 
 | Application step | Test function | Evidence to check |
 |---|---|---|
-| Build Stats and open a conversation | `shared.test_conversation_start` | Correct production duck selected; one SQL thread mapping with the correct owner; join link, start marker, and introduction delivered to their destinations. The opener does not trigger a decision call. |
-| Set conversation identity | `shared.test_conversation_start`, `shared.test_conversation_records` | Duck context and metrics use the start-marker message ID, not the entry-channel opener or reusable thread ID. |
-| Route subsequent user messages | `shared.test_conversation_turns` | Messages reach the active thread queue and produce replies in order. `shared.test_rejected_thread_message` covers wrong-owner, unknown-thread, and inactive-thread cases. |
+| Build Stats and open a conversation | `shared.test_conversation_lifecycle` | Correct production duck selected; one SQL thread mapping with the correct owner; join link, start marker, and introduction delivered to their destinations. The opener does not trigger a decision call. |
+| Set conversation identity | `shared.test_conversation_lifecycle`, `shared.test_conversation_records` | Duck context and metrics use the start-marker message ID, not the entry-channel opener or reusable thread ID. |
+| Route subsequent user messages | `stats.test_follow_up_workflow` | Messages reach the active thread queue and produce replies in order. `shared.test_rejected_thread_message` covers wrong-owner, unknown-thread, and inactive-thread cases. |
 | Concurrent owners and ducks | `shared.test_two_ducks_and_two_owners_share_the_application` | Standard and Stats serve separate owners/channels in one application; histories, delivery destinations, and SQL identities stay separate. |
-| Restart a running turn | `shared.test_restart_cancels_an_in_progress_turn`, `shared.test_concurrent_openers_leave_one_active_conversation` | In-flight provider work is cancelled; the old conversation closes before its replacement; concurrent openers leave one consumer. |
+| Restart a running turn | `shared.test_conversation_restart`, `shared.test_concurrent_openers_leave_one_active_conversation` | In-flight provider work is cancelled; the old conversation closes before its replacement; concurrent openers leave one consumer. |
 | Reopen an existing conversation | `shared.test_conversation_restart` | Stored thread reused; prior conversation finishes before the new greeting; new start-marker ID and fresh model history. The configured Stats instance's cache may persist. |
-| Finish after inactivity | `shared.test_conversation_completion` | Real application timeout returns, workflow and alias close, ended marker delivered, correct identifiers passed to feedback manager and queued for configured targets. The separate review suite follows completion through rating/skip, comments, SQL, and timeout requeue. |
+| Finish after inactivity | `shared.test_conversation_lifecycle` | Real application timeout returns, workflow and alias close, ended marker delivered, correct identifiers passed to feedback manager and queued for configured targets. The separate review suite follows completion through rating/skip, comments, SQL, and timeout requeue. |
 | Persist the exchange | `shared.test_conversation_records` | Actual user/agent/artifact records and available per-stage usage appear in SQL under the correct user and conversation. Shared usage cases cover present/absent usage; Stats cases also inspect clarification, repair, and artifact records. |
 
 Production sources: [main.py](../../../src/main.py),
@@ -117,7 +117,7 @@ flowchart TD
     Save["_fulfill_order(): cache returned artifacts<br/>Test: stats.test_cache_reuse"]
     Send["_send_results()<br/>send_text / send_table / send_image<br/>Test: stats.test_artifact_workflow"]
     History["format_results_as_history()<br/>Append delivered text, rows, or image description<br/>Test: stats.test_follow_up_workflow"]
-    Wait["Leave typing context; wait for next message<br/>Next message returns to Receive<br/>Tests: shared.test_conversation_turns<br/>stats.test_follow_up_workflow"]
+    Wait["Leave typing context; wait for next message<br/>Next message returns to Receive<br/>Test: stats.test_follow_up_workflow"]
 
     Receive --> Decision --> Ready
     Ready -->|no| Clarify --> ClarifyHistory --> Wait
@@ -227,7 +227,7 @@ Omitted stages use production defaults. No files under `src/` are changed.
 `tests/ducks/stats_duck/test_fixtures.py::test_prompt_overrides` changes one stage
 and the base prompt, runs that production stage, and checks actual outbound
 instructions and model settings. `test_invalid_prompt_stage` checks rejection
-of misspelled stage names. `verify_candidate` compares expected and observed
+of misspelled stage names. Direct assertions compare expected and observed
 fields when a comparison is requested. Experiment scheduling, persistence, and
 cross-candidate reporting remain separate unfinished work in `evaluation/`.
 
@@ -311,7 +311,7 @@ language.
   orchestration remain unfinished; the common lifecycle checks do run for
   both production ducks.
 
-`shared.test_cached_token_records` verifies the SDK's cached-token counts reach
+`shared.test_conversation_records` verifies the SDK's cached-token counts reach
 SQL records for both production ducks. The test fixture registers container
 cleanup before calling the production context manager, protecting test resources if startup staging fails;
 the production context manager itself is unchanged.

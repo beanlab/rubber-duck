@@ -13,7 +13,6 @@ from src.gen_ai.gen_ai import Agent
 from src.utils.config_loader import load_configuration
 from tests.e2e.application import DISCORD_STARTUP_TIMEOUT, run_discord_application
 from .learner import TesterBot
-from .usage import conversation_cost_report
 
 TESTERBOT_DEBOUNCE_SECONDS = 4.0
 TESTERBOT_TOKEN_ENV = "ACTOR_TOKEN"
@@ -99,11 +98,6 @@ async def rubber_duck_run(rubber_duck_config_path, rubber_duck_config):
         container_names=rubber_duck_config.get("containers", {}),
     ) as process:
         yield process
-
-
-@pytest.fixture
-def report_conversation_cost(rubber_duck_config):
-    return lambda testerbot: conversation_cost_report(testerbot, rubber_duck_config)
 
 
 @pytest.fixture(scope="session")

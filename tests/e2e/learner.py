@@ -11,7 +11,6 @@ from src.armory.armory import Armory
 from src.duck_protocols import DuckContext
 from src.gen_ai.gen_ai import Agent, AIClient
 from src.utils.config_types import HistoryType
-from evaluation.grading import ProgressAssessment, format_history_for_assessor
 from .messages import DiscordIORouter
 
 
@@ -30,7 +29,6 @@ class TesterBot(discord.Client):
         admin_channel_id: int,
         debounce_seconds: float,
         agent: Agent,
-        target_channel_id: int | None = None,
         ai_client: AIClient | None = None,
         record_usage=None,
     ):
@@ -39,7 +37,6 @@ class TesterBot(discord.Client):
         super().__init__(intents=intents)
 
         self._admin_channel_id = admin_channel_id
-        self._target_channel_id = target_channel_id
         self.agent = agent
         self.discord_io = DiscordIORouter(self)
         self._debounce_seconds = debounce_seconds
@@ -70,26 +67,18 @@ class TesterBot(discord.Client):
 
     async def send_startup_message(
         self,
-        content: str = "hello world",
-        channel_id: int | None = None,
+        content: str,
+        *,
+        channel_id: int,
     ) -> Any:
-        target_channel_id = channel_id or self._target_channel_id
-        if target_channel_id is None:
-            raise ValueError("A channel_id is required to start a conversation.")
-
-        return await self.discord_io.send_message(
-            target_channel_id,
-            content,
-        )
+        return await self.discord_io.send_message(channel_id, content)
 
     async def run_conversation(
         self,
         *,
-        channel_id: int | None = None,
-        thread_opener_channel_id: int | None = None,
+        channel_id: int,
         thread_opener: str = "hello world",
         base_prompt: str | None = None,
-        progress_assessor: Agent | None = None,
         max_turns: int = 30,
         idle_timeout_seconds: float = 30,
     ) -> list[HistoryType]:
@@ -100,7 +89,7 @@ class TesterBot(discord.Client):
         )
         startup_message = await self.send_startup_message(
             thread_opener,
-            channel_id=thread_opener_channel_id or channel_id,
+            channel_id=channel_id,
         )
         ctx = self._make_context(startup_message, idle_timeout_seconds)
         opened_thread_id = await self._wait_for_opened_thread_id(
@@ -163,16 +152,6 @@ class TesterBot(discord.Client):
 
             if conversation_complete:
                 break
-
-            if progress_assessor is not None:
-                assessment = await self.ai_client.run_agent(
-                    ctx,
-                    progress_assessor,
-                    format_history_for_assessor(history),
-                    output_format=ProgressAssessment,
-                )
-                if assessment.status == "catch":
-                    break
 
         while not closed:
             _, user_input = await self.discord_io.collect_debounced_input(

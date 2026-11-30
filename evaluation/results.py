@@ -5,15 +5,11 @@ from __future__ import annotations
 import subprocess
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from evaluation.standard_duck.types import EvaluationRun
-
-
-if TYPE_CHECKING:
-    from pytest import TestReport
 
 
 class ResultModel(BaseModel):
@@ -117,31 +113,6 @@ def source_commit(root: Path) -> str | None:
     )
     commit = completed.stdout.strip()
     return commit if completed.returncode == 0 and commit else None
-
-
-# Persist trial identity and provenance before execution can fail.
-def start_trial(directory: Path, metadata: dict) -> dict:
-    ...
-
-
-# Incrementally persist an event and its artifacts without losing earlier evidence.
-def record_event(trial: dict, event: dict) -> None:
-    ...
-
-
-# Attach setup, call, and teardown outcomes to the corresponding recorded trial.
-def record_pytest_outcome(report: TestReport) -> None:
-    ...
-
-
-# Reconcile saved records with planned attempts, including missing and interrupted cases.
-def collect_results(plan: dict, directory: Path) -> list[dict]:
-    ...
-
-
-# Compare compatible trials using fixed denominators and explicit incomplete-result rules.
-def compare_trials(plan: dict, trials: list[dict]) -> dict:
-    ...
 
 
 class UsageCollector:

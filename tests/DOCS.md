@@ -19,7 +19,7 @@ and observation. E2E tests launch the actual application through Discord.
 | `armory/test_python_tools*.py` | Dataset delivery and table formatting in `src/armory/python_tools.py` |
 | `utils/test_retry.py`, `utils/test_send_email.py` | Retry behavior across its callers and the email adapter |
 | `ducks/test_conversation_lifecycle.py` | Routing, threads, restart, closure, usage, and errors shared by both ducks |
-| `ducks/stats_duck/test_stats_duck_stages.py` | Decision, order, coder, and clarification stages |
+| `ducks/stats_duck/test_stats_duck_stages.py` | Live prompt capabilities and deterministic invalid-output checks |
 | `ducks/stats_duck/test_stats_duck_workflow.py` | Complete local Stats conversations and numerical/artifact checks |
 | `ducks/standard_duck/test_standard_duck_responses.py` | YAML-driven tutoring response evaluations |
 | `ducks/standard_duck/test_standard_duck_workflow.py` | Production history, evaluation parity, empty replies, recording, and returned history |
@@ -40,8 +40,9 @@ disables EC2 credential discovery for the S3 adapter.
 poetry run pytest -q tests -m 'not prompt_eval' -rxXs
 ```
 
-Without `--config`, live Discord cases skip before starting an app or bot. The
-remaining skipped Debugging Practice case requires a compatible production builder.
+Without `--config`, live Discord cases skip before starting an app or bot. Only
+Standard and Stats variants have active E2E cases; the unsupported Debugging
+Practice placeholder and its unused execution branches have been removed.
 
 Local journeys use real routing, Quest, SQLite, and production duck builders.
 `drivers/provider.py` supplies scripted SDK responses and records actual provider
@@ -79,10 +80,26 @@ messages and the same initial greeting as the app. An offline parity test guards
 that contract. These are fixed-prefix response evaluations; full Standard
 conversations remain separate. Older results generated with synthetic tool
 histories are not directly comparable to this corrected input protocol.
+JEV selection and comparison call the installed TypeSafe SDK directly. The
+response evaluation has one flow: generate, select criteria, grade,
+and summarize. There is no prepared-response object or separate completion API.
 
 ```bash
 poetry run pytest tests/ducks/stats_duck -m prompt_eval --run-live --config local-testing-configs/local_stats_config.yaml
 ```
+
+## Adding cases
+
+- Standard response quality: add an entry to `ducks/standard_duck/configs/cases.yaml`,
+  with a student/tutor prefix, a reference answer, and named pass conditions.
+- Stats: add a pytest parameter row for another input/result, or a test function
+  for a distinct behavior. Use the existing fixtures and direct Python assertions.
+- Discord: `e2e/test_duck_conversations.py::test_duck_conversation` contains the
+  supported configurations as parameter rows. Scenarios and assessor criteria are
+  ordinary Markdown; there is no assessor-block parser or progress-grader mode.
+
+Keep fixture setup and message driving shared. Keep expected results and checks in
+that duck's tests. Adding a case should not require a new driver or grading layer.
 
 ## E2E conversations
 
@@ -104,12 +121,28 @@ fresh SQLite database. The application log is saved beside it. Usage is correlat
 with the thread start-marker ID. The runner protects existing container names
 and removes its own containers on exit; concurrent runs need distinct names.
 
+Select one configured case with a quoted pytest node ID, for example:
+
+```bash
+poetry run pytest 'tests/e2e/test_duck_conversations.py::test_duck_conversation[stats-duck]' --config local-testing-configs/discord.yaml
+```
+
 Stats conversations request a PNG after their dataset/table/analysis turns. The
 E2E collector retains attachment bytes even for replies without text; tests check
 that a decodable PNG reached the correct thread. Model graders receive attachment
 descriptions, not image pixels.
 
 ## Coverage boundaries
+
+Lifecycle tests cover opening through timeout/feedback in one journey. Restart
+checks complete a turn, cancel a pending turn, and verify the replacement has a
+fresh history. Metrics checks include cached tokens. Duck-specific follow-ups
+check history and delivery; router invariants run once. Repair cases cover each
+repair trigger and one terminal failure without a full cross-product.
+
+Isolated prompt-capability probes use live models. Scripted workflow tests cover
+the valid stage behavior; invalid stage outputs remain offline checks. The live
+case population is unchanged.
 
 Shared journeys cover both ducks, including two owners and both duck types in one
 application, concurrent openers, and restarting an in-progress turn. Component
@@ -127,5 +160,6 @@ The SQL resume test checks a suspended workflow, queue alias restoration, and
 avoiding repeated completed steps. It does not establish whole-app recovery after
 a process crash, exactly-once Python execution, or replay-safe artifact delivery.
 Plot tests verify delivery and image validity, not statistical or visual fidelity.
-Experiment comparison orchestration and grader calibration remain unfinished;
+Unused declaration-only experiment APIs have been removed. Experiment comparison
+orchestration and grader calibration remain design requirements;
 see the [evaluation design](../evaluation/docs/evaluation-design.md).
