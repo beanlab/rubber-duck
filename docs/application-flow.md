@@ -3,6 +3,7 @@
 This is a source walkthrough of application startup, message routing, and the
 Standard and Stats conversation workflows. It describes the current code;
 it is not evidence that live Discord behavior or crash recovery has been tested.
+The [test guide](../tests/DOCS.md) maps implemented coverage and known limits.
 Evaluation tooling and its proposed test drivers are described separately in
 the [evaluation design](../evaluation/docs/evaluation-design.md).
 
@@ -235,6 +236,11 @@ definition's `target_channel_ids`. `main.py` constructs these persistent queues
 in the SQL blob namespace `conversation-queues`; channels without a review target
 are not queued. Feedback records retain whether the conversation ID refers to a
 thread message, so review links also support the opener-ID fallback.
+
+The current review queues save their in-memory contents when their context exits;
+individual `put` and `pop` operations do not immediately checkpoint SQL. A clean
+restart can restore that saved queue, but abrupt termination can lose additions
+or restore consumed items. Strict regression tests expose this durability limit.
 
 The conversation-review builder serves queued conversations in a reviewer thread.
 For each conversation it links to the start, accepts a rating or skip reaction,

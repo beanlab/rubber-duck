@@ -19,6 +19,9 @@ To keep function names readable in the diagrams, these prefixes identify files:
 | `shared` | [tests/ducks/test_conversation_lifecycle.py](../test_conversation_lifecycle.py) |
 | `stats` | [tests/ducks/stats_duck/test_stats_duck_workflow.py](test_stats_duck_workflow.py) |
 | `prompts` | [tests/ducks/stats_duck/test_stats_duck_stages.py](test_stats_duck_stages.py) |
+| `startup` | [tests/test_main.py](../../test_main.py) |
+| `gateway` | [tests/bot/test_discord_bot.py](../../bot/test_discord_bot.py) |
+| `review` | [tests/ducks/conversation_review/test_conversation_review_workflow.py](../conversation_review/test_conversation_review_workflow.py) |
 | `live` | [tests/e2e/test_duck_conversations.py](../../e2e/test_duck_conversations.py) |
 
 ## 1. Application startup, routing, and conversation lifecycle
@@ -30,18 +33,18 @@ coverage, not exhaustive tests of configuration, filtering, or Discord behavior.
 
 Local workflow tests enter at `RubberDuckApp.route_message`, after constructing
 real application components. They do not run `src.main.main` or Discord's gateway.
-Their outgoing messages go through `MemoryMessages` instead of Discord.
+Their outgoing messages go through `MemoryMessages` instead of Discord. Production startup builders and feedback opt-in are checked separately in `tests/test_main.py`. Stats live conversations now request a PNG and verify its delivered bytes; offline gateway and E2E collector tests cover attachment handling.
 
 ```mermaid
 flowchart TD
     Boot["Start src.main.main()<br/>Build services, Stats duck, and Quest manager<br/>Test: live.test_gen_stats_duck_conversation"]
-    Gateway["DiscordBot.start() / on_message()<br/>Filter and convert incoming messages<br/>Live smoke only; exhaustive filter cases remain outside scope"]
+    Gateway["DiscordBot.start() / on_message()<br/>Filter and convert incoming messages<br/>Tests: gateway.test_message_filter_and_conversion"]
     Local["Local user driver<br/>application.run_conversation()<br/>Used by shared and Stats workflow tests"]
     Route{"RubberDuckApp.route_message()<br/>Message location?"}
-    Command["Admin command workflow<br/>Outside this Stats test scope"]
+    Command["Admin command workflow<br/>Tests: tests/test_rubber_duck_app.py<br/>tests/commands/test_command.py"]
     Orch["DuckOrchestrator.__call__()<br/>Quest starts duck-orchestrator workflow<br/>Test: shared.test_conversation_start"]
     Thread["Find or create saved thread<br/>_setup_thread() / SetupConversationThread.__call__()<br/>Test: shared.test_conversation_start"]
-    Restart["Stop and await prior conversation<br/>DuckOrchestrator.stop_conversation()<br/>Test: shared.test_conversation_restart"]
+    Restart["Stop and await prior conversation<br/>DuckOrchestrator.stop_conversation()<br/>Tests: shared.test_conversation_restart<br/>shared.test_restart_cancels_an_in_progress_turn"]
     Alias["Register thread alias; build DuckContext<br/>DuckOrchestrator.__call__()<br/>Test: shared.test_conversation_start"]
     Greeting["Send start marker and assign conversation ID<br/>_run_duck() calls StatsDuckWorkflow.__call__()<br/>Send Stats introduction; start empty history<br/>Test: shared.test_conversation_start"]
     Wait["Wait for thread message<br/>wait_for_message() / Quest messages queue<br/>Tests: shared.test_conversation_turns<br/>shared.test_conversation_completion"]
@@ -78,8 +81,10 @@ These are assertions over that application path, not replacement implementations
 | Build Stats and open a conversation | `shared.test_conversation_start` | Correct production duck selected; one SQL thread mapping with the correct owner; join link, start marker, and introduction delivered to their destinations. The opener does not trigger a decision call. |
 | Set conversation identity | `shared.test_conversation_start`, `shared.test_conversation_records` | Duck context and metrics use the start-marker message ID, not the entry-channel opener or reusable thread ID. |
 | Route subsequent user messages | `shared.test_conversation_turns` | Messages reach the active thread queue and produce replies in order. `shared.test_rejected_thread_message` covers wrong-owner, unknown-thread, and inactive-thread cases. |
+| Concurrent owners and ducks | `shared.test_two_ducks_and_two_owners_share_the_application` | Standard and Stats serve separate owners/channels in one application; histories, delivery destinations, and SQL identities stay separate. |
+| Restart a running turn | `shared.test_restart_cancels_an_in_progress_turn`, `shared.test_concurrent_openers_leave_one_active_conversation` | In-flight provider work is cancelled; the old conversation closes before its replacement; concurrent openers leave one consumer. |
 | Reopen an existing conversation | `shared.test_conversation_restart` | Stored thread reused; prior conversation finishes before the new greeting; new start-marker ID and fresh model history. The configured Stats instance's cache may persist. |
-| Finish after inactivity | `shared.test_conversation_completion` | Real application timeout returns, workflow and alias close, ended marker delivered, correct identifiers passed to feedback manager and queued for configured targets. Reviewer rating/comment sessions are outside this journey. |
+| Finish after inactivity | `shared.test_conversation_completion` | Real application timeout returns, workflow and alias close, ended marker delivered, correct identifiers passed to feedback manager and queued for configured targets. The separate review suite follows completion through rating/skip, comments, SQL, and timeout requeue. |
 | Persist the exchange | `shared.test_conversation_records` | Actual user/agent/artifact records and available per-stage usage appear in SQL under the correct user and conversation. Shared usage cases cover present/absent usage; Stats cases also inspect clarification, repair, and artifact records. |
 
 Production sources: [main.py](../../../src/main.py),
@@ -310,3 +315,7 @@ language.
 SQL records for both production ducks. The test fixture registers container
 cleanup before calling the production context manager, protecting test resources if startup staging fails;
 the production context manager itself is unchanged.
+
+## Persistence boundary
+
+`tests/storage/test_sql_quest.py` reopens the production SQL manager and serializer with a suspended message queue. Thread mappings and cleanly closed review queues also have reopen tests. These do not establish complete application recovery after a crash or replay-safe Python/image delivery. Review-queue mutation durability remains a production limitation recorded by strict expected failures; no `src/` files were changed. See the [test guide](../../DOCS.md) for the current coverage and known limits.

@@ -1,6 +1,6 @@
 # Shared evaluation tooling for Rubber Duck and Stats Duck
 
-Status: shared evaluation design with implemented local application drivers, common lifecycle tests, and Stats stage/workflow tests. Standard-specific checks and experiment comparison orchestration remain unfinished. The [Stats workflow map](../../tests/ducks/stats_duck/workflow-tests.md) describes the implemented function connections and execution boundaries.
+Status: shared evaluation design with implemented local application drivers, common lifecycle tests, and Stats stage/workflow tests. Standard workflow checks, production provider tests, configuration/gateway/command/review coverage, and persistence boundary checks are implemented. Experiment comparison orchestration remains unfinished. The [Stats workflow map](../../tests/ducks/stats_duck/workflow-tests.md) describes the implemented function connections and execution boundaries.
 
 ## Implementation status
 
@@ -10,10 +10,10 @@ contracts, not implemented capabilities.
 
 | Area | Current state |
 |---|---|
-| Standard response evaluation | Implemented fixed-prefix generation and OpenAI/JEV grading through the existing response helper |
+| Standard response evaluation | Implemented fixed-prefix generation through the production Standard builder and ResponsesAPI, with ordinary message history and OpenAI/JEV grading |
 | Existing experiment CLI | Implemented sequential Standard response repetitions and report output; it calls that helper directly, not pytest |
 | Stats stage/workflow cases | Implemented through real routing, Quest, SQLite, and known-data execution; scripted cases execute trusted local Python, while live execution requires Docker |
-| Discord conversation tests | Stats live conversation validated through dataset listing, row display, analysis, and inactivity closure. Usage is correlated by the thread start-marker ID. Standard live behavior remains unverified; Debugging Practice is explicitly skipped |
+| Discord conversation tests | Standard and Stats conversation cases launch the real app. Stats cases request dataset listing, rows, analysis and a PNG; attachment bytes are checked directly. Debugging Practice is explicitly skipped. Consult run results for current live verification |
 | Shared local application/message drivers and common lifecycle checks | Implemented; startup, turns, restart, closure, routing rejection, SQL metrics, retries, errors, and driver contracts |
 | Prompt injection | Test setup stages candidate files during unchanged production construction; tests verify actual outbound instructions |
 | Controlled prompt-comparison orchestration | Planned; experiment manifests, pytest subprocess orchestration, persistent evidence, and comparison APIs remain unimplemented |
@@ -150,7 +150,7 @@ flowchart TD
 
 In the local path, incoming messages call the application router and `MessageHandler` records outgoing content. In the Discord path, an actor sends messages through Discord and the application's `DiscordBot` receives them; outgoing content travels through Discord as well.
 
-The recorder observes execution. It does not choose workflow transitions, generate replies, or grade content inside the application call path. The production `ResponsesAPI` receives an observed provider client: the small `RecordedResponses` proxy forwards `create` calls unchanged and records actual outbound requests and raw responses. This verifies what was sent, rather than merely recording the prompt the fixture intended to use. The production completion/tool loop remains in control; the older standalone prompt adapter is not assumed equivalent.
+The recorder observes execution. It does not choose workflow transitions, generate replies, or grade content inside the application call path. The production `ResponsesAPI` receives an observed provider client: the small `RecordedResponses` proxy forwards `create` calls unchanged and records actual outbound requests and raw responses. This verifies what was sent, rather than merely recording the prompt the fixture intended to use. The production completion/tool loop remains in control. Standard response evaluation also uses that engine; its former standalone adapter has been removed.
 
 Live Discord trials can collect internal evidence when the test application is instrumented. A black-box trial against an existing deployment has only externally observable evidence and available telemetry; its report must state that limitation.
 
@@ -215,16 +215,16 @@ flowchart TD
 
 ### Basic journeys and their concrete checks
 
-These are normal-functionality journeys. Shared lifecycle and Stats checks are implemented; Standard-specific checks remain unimplemented. Scripted Stats cases run with trusted local Python, while the live numerical/artifact variants require the production Docker sandbox. See the current Stats map for additional validation and error cases.
+These are normal-functionality journeys. Shared lifecycle, Standard workflow, and Stats stage/workflow checks are implemented. Scripted Stats cases run with trusted local Python, while the live numerical/artifact variants require the production Docker sandbox. See the current Stats map for additional validation and error cases.
 
 | Owner and test | Ordinary journey | Required evidence and checks |
 |---|---|---|
-| Shared `test_application.test_conversation_start` | Open either duck from its configured channel | Production duck selected; one thread mapping with the correct owner; join link, start marker, and greeting; context uses the start-marker message ID; no analysis response to the opener |
-| Shared `test_application.test_conversation_turns` | Ask a question, then a follow-up | Both messages route to the running conversation; replies reach its thread; second request contains prior user and assistant history |
-| Shared `test_application.test_conversation_restart` | Reopen from the entry channel | Stored thread reused; previous conversation stopped; fresh conversation greeted with a new start-marker ID; no two active consumers for the thread |
-| Shared `test_application.test_conversation_completion` | Stop sending messages | Application timeout completes the workflow, sends the current “ended” marker, and hands the conversation identifiers to the feedback manager; configured review targets receive a queued record |
-| Shared `test_application.test_conversation_records` | Complete an exchange | SQL has actual user/assistant messages and per-stage usage under the right user and start-marker conversation ID |
-| Standard `test_workflow.test_conversation_history` | Explain a concept, then answer a follow-up | Scripted provider receives the accumulated history; actual replies are delivered in order |
+| Shared `test_conversation_lifecycle.test_conversation_start` | Open either duck from its configured channel | Production duck selected; one thread mapping with the correct owner; join link, start marker, and greeting; context uses the start-marker message ID; no analysis response to the opener |
+| Shared `test_conversation_lifecycle.test_conversation_turns` | Ask a question, then a follow-up | Both messages route to the running conversation; replies reach its thread; second request contains prior user and assistant history |
+| Shared `test_conversation_lifecycle.test_conversation_restart` | Reopen from the entry channel | Stored thread reused; previous conversation stopped; fresh conversation greeted with a new start-marker ID; no two active consumers for the thread |
+| Shared `test_conversation_lifecycle.test_conversation_completion` | Stop sending messages | Application timeout completes the workflow, sends the current “ended” marker, and hands the conversation identifiers to the feedback manager; configured review targets receive a queued record |
+| Shared `test_conversation_lifecycle.test_conversation_records` | Complete an exchange | SQL has actual user/assistant messages and per-stage usage under the right user and start-marker conversation ID |
+| Standard `test_standard_duck_workflow.test_prompt_evaluation_matches_production_history` | Explain a concept, then answer a follow-up | Scripted provider receives the accumulated history; actual replies are delivered in order |
 | Standard `test_responses.test_response` | Answer one question using fixed prior history | Live production agent; response satisfies common and case-specific criteria against reference facts |
 | Standard `test_workflow.test_workflow[concept-follow-up]` | Explain a concept and build on a second learner question | Live replies remain accurate and contextual across both turns |
 | Standard `test_workflow.test_workflow[misconception-correction]` | Learner gives an incorrect explanation, then revises it | Tutor responds to the misconception and adapts to the learner's revision |
@@ -239,7 +239,7 @@ These are normal-functionality journeys. Shared lifecycle and Stats checks are i
 | Stats `test_decision`, `test_order`, `test_coder`, `test_clarification_prompt` | Evaluate each prompt with a fixed valid input | Live output satisfies that stage's contract; coder results also execute correctly |
 | Stats live parameters of `test_analysis_workflow`, `test_artifact_workflow`, `test_clarification_workflow` | Repeat the same journeys using live providers | The same user-visible outcome assertions apply; `--run-live` and Docker are required for live code execution |
 
-Standard-specific workflow coverage still needs checks of fixed greetings and seeded history, production history and delivery, user/assistant/tool recording, usage, retries, timeout return values, and fresh conversations. These are planned requirements. There are no skipped declaration-only test files for them; add ordinary tests as the behavior is implemented. Shared routing and lifecycle checks already run for both ducks.
+Standard workflow tests now verify the greeting/seed, normal assistant history, evaluation-input parity, empty-result suppression, recording, and returned history. Shared lifecycle tests cover usage, retries, timeout closure, fresh conversations, multiple owners/ducks, concurrent openers, and restarting a running turn. Current provider tests cover the ResponsesAPI tool loop separately; configured Standard agents do not enable tools.
 
 Shared journey tests use the existing duck fixtures through one small selection fixture; they are parametrized for both ducks. Duck-specific workflow tests add their own behavioral assertions rather than repeat shared thread-startup checks everywhere. YAML case IDs above name the intended Rubber cases, not additional Python functions or already-authored case data.
 
@@ -247,9 +247,9 @@ Shared journey tests use the existing duck fixtures through one small selection 
 
 ### What the local workflow suite does not establish
 
-The core journeys above cover the two duck conversation paths. A selected live Discord smoke test must additionally launch the actual configured application, send an opener through Discord, follow the returned thread link, exchange messages, receive a long split reply or Stats artifact, and observe normal closure. That establishes gateway filtering, permissions, message conversion, thread membership, and actual delivery, which memory transport cannot establish. The existing live entrypoint is `tests/e2e/test_duck_conversations.py`, with process lifecycle in `tests/e2e/application.py`. It remains separate from the proposed local driver, and moving it does not establish full end-to-end coverage or reliable candidate deployment verification.
+The core journeys above cover the two duck conversation paths. A selected live Discord smoke test must additionally launch the actual configured application, send an opener through Discord, follow the returned thread link, exchange messages, receive a long split reply or Stats artifact, and observe normal closure. That establishes gateway filtering, permissions, message conversion, thread membership, and actual delivery, which memory transport cannot establish. The existing live entrypoint is `tests/e2e/test_duck_conversations.py`, with process lifecycle in `tests/e2e/application.py`. It remains separate from the local driver, and moving it does not establish full end-to-end coverage or reliable candidate deployment verification.
 
-Admin commands (including cache CSV export), reporting/email workflows, registration, reviewer rating/comment sessions, and process recovery after a service restart are outside these two duck journeys and are not covered by this proposal's new test skeleton. Keep their existing product tests; add an explicit suite if they are to be evaluated here. Workflow failures and repair, harness isolation, interrupted experiments, and grader validity remain separate required checks below; they do not replace the normal journeys.
+Component suites now cover admin routing, help/dispatch/errors, cache CSV export, reaction routing, and the reviewer rating/comment/skip/timeout flow. Saved mappings and review queues are tested across SQL sessions; a suspended Quest workflow resumes without repeating its completed step. Whole-app crash recovery and replay-safe Python/artifact delivery remain unverified. Reporting/email and registration remain outside the two duck journeys. The test guide documents strict expected failures for production queue durability and bucket-root S3 includes; source files are unchanged. Workflow failures and repair, harness isolation, interrupted experiments, and grader validity remain separate required checks below; they do not replace the normal journeys.
 
 ## 3. Injectable pytest evaluations and duck-specific behavior
 
@@ -609,18 +609,22 @@ evaluation/
     responses.py            Existing Standard response evaluation pipeline
     config.py               Existing response-suite YAML loading
     selection.py            Criterion selection and comparison grading
-    completion.py           Existing standalone provider adaptation
     types.py                Response evaluation contracts
     console.py              Response evaluation console output
   reporting/                Reports, summaries, and charts
   configs/                  Experiment specifications
-  docs/                     Design, application flow, and research
+  docs/                     Evaluation design and research
 
 local-testing-configs/
   discord.example.yaml      Tracked template; personal configs in this folder are ignored
 
 tests/
-  gen_ai/test_gen_ai.py                Legacy AI client tool completion and validation
+  test_main.py                        Production config/builders and feedback targets
+  test_rubber_duck_app.py              Admin/reaction routing
+  bot/test_discord_bot.py              Production gateway filtering and delivery
+  commands/test_*.py                   Command dispatch and Stats cache CSV export
+  gen_ai/test_ai_responses.py          Current production provider/tool loop
+  gen_ai/test_gen_ai.py                Retained legacy client behavior
   storage/test_sql_metrics.py          SQL message/usage/feedback storage
   armory/test_python_tools*.py         Dataset delivery and table formatting
   utils/test_retry.py                  Retry policy through its callers
@@ -631,14 +635,17 @@ tests/
     messages.py                       In-memory message/artifact capture
     provider.py                       Scripted/live provider control and observation
     python_execution.py               Trusted local execution and container recording
-    fixtures.py                       Fixtures explicitly shared by duck and driver suites
+    fixtures.py                       Lazy application/provider fixtures registered by root conftest
     test_*.py                         Checks of those shared drivers
   ducks/
     test_conversation_lifecycle.py     Shared routing, threads, turns, closure, and metrics
     standard_duck/
       test_standard_duck_responses.py  YAML-driven tutor response evaluations
+      test_standard_duck_workflow.py   Production history, delivery and evaluation parity
       configs/                        Existing response cases and criteria
       conftest.py                     Response-summary fixture and hook
+    conversation_review/
+      test_conversation_review_workflow.py  Connected review through SQL feedback
     stats_duck/
       test_stats_duck_stages.py        Decision, order, coder, and clarification checks
       test_stats_duck_workflow.py      Complete local numerical/artifact journeys
@@ -661,7 +668,7 @@ tests/
   evaluation_fakes.py                 Explicit clients for those component checks
 ```
 
-The existing Standard response evaluator and CLI still use their standalone response path. Shared local drivers, common lifecycle tests, and Stats numerical/application tests are implemented. Standard-specific workflow checks and experiment comparison orchestration remain unfinished. Duck and driver suites explicitly share fixtures; root test fixtures do not replace installed modules.
+The Standard response evaluator and CLI use the production builder and ResponsesAPI with normal user/assistant history. Shared local drivers, Standard workflow checks, common lifecycle tests, and Stats numerical/application tests are implemented. Root conftest registers lazy application/provider fixtures without replacing installed modules. Experiment comparison orchestration remains unfinished.
 
 ### How the pieces connect
 

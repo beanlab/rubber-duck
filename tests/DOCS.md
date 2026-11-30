@@ -8,27 +8,36 @@ and observation. E2E tests launch the actual application through Discord.
 
 | Location | Responsibility |
 |---|---|
-| `gen_ai/test_gen_ai.py` | Tool completion and output validation in `src/gen_ai/gen_ai.py` |
+| `test_main.py`, `utils/test_config_loader.py` | Production builders, channel binding, review targets, cache-cleaner configuration, and local/S3 includes |
+| `test_rubber_duck_app.py` | Admin and reaction routing; shared duck journeys exercise conversation routing |
+| `bot/test_discord_bot.py` | Gateway filtering, attachment conversion, readiness, and text/table/image delivery |
+| `gen_ai/test_ai_responses.py` | Current provider loop, tools/errors, structured outputs, and accumulated usage |
+| `gen_ai/test_gen_ai.py` | Legacy client still used by the simulated learner and graders |
 | `storage/test_sql_metrics.py` | Message, usage, and feedback storage in `src/storage/sql_metrics.py` |
+| `storage/test_sql_conversations.py`, `storage/test_sql_quest.py`, `utils/test_persistent_queue.py` | Saved mappings, suspended workflow resume, queue reopen, and explicit durability limits |
+| `commands/test_bot_commands.py`, `commands/test_command.py` | Help, dispatch/errors, and Stats cache CSV export |
 | `armory/test_python_tools*.py` | Dataset delivery and table formatting in `src/armory/python_tools.py` |
 | `utils/test_retry.py`, `utils/test_send_email.py` | Retry behavior across its callers and the email adapter |
 | `ducks/test_conversation_lifecycle.py` | Routing, threads, restart, closure, usage, and errors shared by both ducks |
 | `ducks/stats_duck/test_stats_duck_stages.py` | Decision, order, coder, and clarification stages |
 | `ducks/stats_duck/test_stats_duck_workflow.py` | Complete local Stats conversations and numerical/artifact checks |
 | `ducks/standard_duck/test_standard_duck_responses.py` | YAML-driven tutoring response evaluations |
+| `ducks/standard_duck/test_standard_duck_workflow.py` | Production history, evaluation parity, empty replies, recording, and returned history |
+| `ducks/conversation_review/test_conversation_review_workflow.py` | Reviewer reactions/comments through SQL, links, skips, and timeout requeue |
 | `drivers/` | Local application, Quest context, message capture, provider control, and Python execution |
 | `e2e/` | App process lifecycle, simulated Discord learner, conversations, scenarios, and assessors |
-| `test_evaluation_*.py` | Small checks of implemented evaluation configuration, provider adaptation, grading selection, and reports |
+| `test_evaluation_*.py` | Configuration, production response generation, grading selection, CLI execution, and reports |
 
 Tests of drivers live beside those drivers. E2E helper checks live beside the E2E
-code. Test inputs belong to their duck. Application/provider fixtures are shared
-explicitly by the duck and driver suites; root fixtures do not replace installed
-modules. Offline collection disables EC2 credential discovery for the S3 adapter.
+code. Test inputs belong to their duck. Root conftest registers the application
+fixture plugin; pytest constructs its SQL, messages, and provider only when a test
+requests them. Fixtures do not replace installed modules. Offline collection
+disables EC2 credential discovery for the S3 adapter.
 
 ## Offline checks
 
 ```bash
-poetry run pytest -q tests -m 'not prompt_eval' -rs
+poetry run pytest -q tests -m 'not prompt_eval' -rxXs
 ```
 
 Without `--config`, live Discord cases skip before starting an app or bot. The
@@ -64,6 +73,13 @@ define the ducks selected by the test command. Tests can also override the
 `application_config` fixture directly. Stats stage prompt candidates use `settings.stage_prompt_files`; the Stats
 fixture stages these during construction without editing production files.
 
+Standard response evaluations and the experiment CLI use the production
+`build_standard_agent` and `ResponsesAPI`. Prefixes contain ordinary user/assistant
+messages and the same initial greeting as the app. An offline parity test guards
+that contract. These are fixed-prefix response evaluations; full Standard
+conversations remain separate. Older results generated with synthetic tool
+histories are not directly comparable to this corrected input protocol.
+
 ```bash
 poetry run pytest tests/ducks/stats_duck -m prompt_eval --run-live --config local-testing-configs/local_stats_config.yaml
 ```
@@ -88,11 +104,28 @@ fresh SQLite database. The application log is saved beside it. Usage is correlat
 with the thread start-marker ID. The runner protects existing container names
 and removes its own containers on exit; concurrent runs need distinct names.
 
-## Planned coverage
+Stats conversations request a PNG after their dataset/table/analysis turns. The
+E2E collector retains attachment bytes even for replies without text; tests check
+that a decodable PNG reached the correct thread. Model graders receive attachment
+descriptions, not image pixels.
 
-Unimplemented tests are requirements in the [evaluation design](../evaluation/docs/evaluation-design.md),
-not skipped declarations. Standard-specific checks still needed include greeting
-and seeded history, exact production history/delivery, tool-output recording,
-timeout return values, and fresh conversations. Shared lifecycle checks already
-cover both production ducks. Experiment comparison orchestration remains unfinished;
-add ordinary component tests as its behavior is implemented.
+## Coverage boundaries
+
+Shared journeys cover both ducks, including two owners and both duck types in one
+application, concurrent openers, and restarting an in-progress turn. Component
+tests cover configuration assembly, Discord adapters, commands, and the connected
+review flow. The provider tests exercise the current production engine alongside
+the retained legacy tests.
+
+Three strict expected failures expose production limitations, without modifying
+`src/`: review-queue `put` and `pop` are durable only after context exit, and an S3
+config at a bucket root cannot resolve relative includes. A config under a key
+prefix and graceful queue reopen are covered and pass. An expected failure turning
+into a pass fails the suite, so a future source fix must update the regression test.
+
+The SQL resume test checks a suspended workflow, queue alias restoration, and
+avoiding repeated completed steps. It does not establish whole-app recovery after
+a process crash, exactly-once Python execution, or replay-safe artifact delivery.
+Plot tests verify delivery and image validity, not statistical or visual fidelity.
+Experiment comparison orchestration and grader calibration remain unfinished;
+see the [evaluation design](../evaluation/docs/evaluation-design.md).
