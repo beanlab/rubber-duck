@@ -1,23 +1,11 @@
 """Generate and evaluate one tutor response after a fixed conversation prefix."""
 
 import json
-from collections.abc import Sequence
 from dataclasses import dataclass
 
-from openai.types.responses import (
-    EasyInputMessageParam,
-    ResponseFunctionToolCallParam,
-    ResponseInputParam,
-)
-from openai.types.responses.response_input_param import FunctionCallOutput
-from pydantic import BaseModel, Field
+from openai.types.responses import EasyInputMessage, ResponseInputParam
 
-from src.armory.armory import Armory
-from src.gen_ai.gen_ai import Agent
-from evaluation.standard_duck.completion import (
-    CompletionRequest,
-    ResponsesCompletionAdapter,
-)
+from src.gen_ai.ai_responses import Agent, ResponsesAPI
 from evaluation.standard_duck.selection import CriterionDecisionEvaluator
 from evaluation.standard_duck.types import (
     EvaluationClient,
@@ -39,22 +27,6 @@ from evaluation.standard_duck.types import (
 )
 
 
-class TutorMessageArguments(BaseModel):
-    message_to_user: str
-
-
-class CompletionContent(BaseModel):
-    type: str
-    text: str | None = None
-
-
-class CompletionOutputItem(BaseModel):
-    type: str
-    name: str | None = None
-    arguments: str | None = None
-    content: list[CompletionContent] = Field(default_factory=list)
-
-
 @dataclass(frozen=True)
 class PreparedEvaluation:
     """Generated candidate and JEV-selected tests awaiting OpenAI grading."""
@@ -73,45 +45,19 @@ class PreparedEvaluation:
 
 
 def build_tutor_history(transcript: list[TranscriptTurn]) -> ResponseInputParam:
-    """Convert student/tutor turns into the tool history used by the tutor."""
-    history: ResponseInputParam = []
-    pending_call_id: str | None = None
-
-    for index, turn in enumerate(transcript, start=1):
-        role = turn["role"]
-        message = turn["message"]
-        if role == "student":
-            if pending_call_id is None:
-                user_message: EasyInputMessageParam = {
-                    "role": "user",
-                    "content": message,
-                }
-                history.append(user_message)
-            else:
-                tool_output: FunctionCallOutput = {
-                    "type": "function_call_output",
-                    "call_id": pending_call_id,
-                    "output": message,
-                }
-                history.append(tool_output)
-                pending_call_id = None
-            continue
-
-        if pending_call_id is not None:
-            raise ValueError("Tutor turns must be followed by a student turn")
-
-        pending_call_id = f"prefix_call_{index}"
-        tool_call: ResponseFunctionToolCallParam = {
-            "type": "function_call",
-            "call_id": pending_call_id,
-            "name": "talk_to_user",
-            "arguments": json.dumps({"message_to_user": message}),
-        }
-        history.append(tool_call)
-
-    if pending_call_id is not None:
+    """Build the ordinary message history used by production Standard Duck."""
+    if not transcript or transcript[-1]["role"] != "student":
         raise ValueError("A prefix must end with a student message")
-    return history
+    # Keep the seed aligned with StandardDuckWorkflow; the parity test checks it.
+    turns = [
+        {"role": "user", "content": "Hi"},
+        {"role": "assistant", "content": "Hello! How can I help you today?"},
+        *[
+            {"role": "user" if turn["role"] == "student" else "assistant", "content": turn["message"]}
+            for turn in transcript
+        ],
+    ]
+    return [EasyInputMessage(type="message", **turn).model_dump() for turn in turns]
 
 
 def _evaluation_tests(
@@ -131,44 +77,6 @@ def _evaluation_tests(
         if not test.get("pass_condition"):
             raise ValueError(f"Evaluation test {name!r} needs a pass condition")
     return tests
-
-
-def _response_message(outputs: Sequence[object]) -> tuple[str, ResponseAction]:
-    items = [CompletionOutputItem.model_validate(output) for output in outputs]
-    calls = [
-        item
-        for item in items
-        if item.type == "function_call"
-    ]
-    if len(calls) > 1:
-        raise RuntimeError("Tutor returned more than one action")
-
-    if calls:
-        call = calls[0]
-        if call.name == "conclude_conversation":
-            return "[conversation concluded]", "conclude_conversation"
-        if call.name != "talk_to_user":
-            raise RuntimeError(f"Unsupported tutor tool: {call.name}")
-        if call.arguments is None:
-            raise RuntimeError("Tutor tool call returned no arguments")
-        message = TutorMessageArguments.model_validate_json(
-            call.arguments
-        ).message_to_user.strip()
-    else:
-        message = next(
-            (
-                content.text.strip()
-                for item in items
-                if item.type == "message"
-                for content in item.content
-                if content.type == "output_text" and content.text is not None
-            ),
-            "",
-        )
-
-    if not message:
-        raise RuntimeError("Tutor returned an empty message")
-    return message, "talk_to_user" if calls else "direct_message"
 
 
 def build_evaluator_request(
@@ -262,12 +170,10 @@ def _summarize_ratings(
 
 async def prepare_next_response(
     *,
-    client: EvaluationClient,
     config: EvaluationConfig,
     transcript: list[TranscriptTurn],
     agent: Agent,
-    armory: Armory,
-    completion_adapter: ResponsesCompletionAdapter | None = None,
+    responses_api: ResponsesAPI,
     jev_evaluator: CriterionDecisionEvaluator | None = None,
     rubber_duck_tests: dict[str, RubberDuckTestConfig] | None = None,
 ) -> PreparedEvaluation:
@@ -283,21 +189,11 @@ async def prepare_next_response(
         raise ValueError(
             f"Rubber Duck tests duplicate configured tests: {sorted(duplicate_names)}"
         )
-    adapter = completion_adapter or ResponsesCompletionAdapter()
-    completion_request = CompletionRequest(
-        model=agent.model,
-        instructions=agent.prompt,
-        input=build_tutor_history(transcript),
-        tools=[armory.get_tool_schema(name) for name in agent.tools],
-        tool_choice=agent.tool_settings,
-        output_format=agent.output_format,
-        reasoning=agent.reasoning,
-    )
-    completion = await adapter.complete(
-        client,
-        completion_request,
-    )
-    message, candidate_action = _response_message(completion.output)
+    completion = await responses_api.run_agent_turn(agent, build_tutor_history(transcript))
+    message = str(completion["result"] or "").strip()
+    if not message:
+        raise RuntimeError("Tutor returned an empty message")
+    candidate_action: ResponseAction = "direct_message"
     candidate_response: TranscriptTurn = {
         "role": "tutor",
         "message": message,
@@ -342,7 +238,7 @@ async def prepare_next_response(
     return PreparedEvaluation(
         transcript=[*transcript, candidate_response],
         candidate_action=candidate_action,
-        candidate_model=completion.provider_model or agent.model,
+        candidate_model=agent.model,
         evaluator_model=config["evaluator_model"],
         evaluator_prompt=evaluator_prompt,
         evaluator_input=evaluator_input,
@@ -401,19 +297,16 @@ async def evaluate_next_response(
     config: EvaluationConfig,
     transcript: list[TranscriptTurn],
     agent: Agent,
-    armory: Armory,
-    completion_adapter: ResponsesCompletionAdapter | None = None,
+    responses_api: ResponsesAPI,
     jev_evaluator: CriterionDecisionEvaluator | None = None,
     rubber_duck_tests: dict[str, RubberDuckTestConfig] | None = None,
 ) -> EvaluationRun:
     """Generate, select tests with JEV, and grade one tutor response."""
     prepared = await prepare_next_response(
-        client=client,
         config=config,
         transcript=transcript,
         agent=agent,
-        armory=armory,
-        completion_adapter=completion_adapter,
+        responses_api=responses_api,
         jev_evaluator=jev_evaluator,
         rubber_duck_tests=rubber_duck_tests,
     )

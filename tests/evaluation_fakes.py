@@ -1,34 +1,19 @@
 """Reusable provider fakes for deterministic prompt-evaluation tests."""
 
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Generic
 
-from openai.types.responses import (
-    FunctionToolParam,
-    ResponseFunctionToolCall,
-    ResponseInputParam,
-)
+from openai.types.responses import Response, ResponseInputParam
 from pydantic import BaseModel, TypeAdapter
 from typesafe_sdk import JSONContent, Question, SystemOneResponse
-from typing_extensions import TypedDict
 
 from evaluation.standard_duck.types import (
     EvaluatorRequest,
     ResponseModel,
     TestOutcome,
 )
-from src.gen_ai.gen_ai import ToolChoiceTypes
-
-
-@dataclass(frozen=True)
-class FakeTutorResponse:
-    output: list[ResponseFunctionToolCall]
-    usage: None = None
-    output_text: str = ""
-    id: str = "test-response-id"
-    model: str = "test-model-version"
+from tests.drivers.provider import response
 
 
 @dataclass(frozen=True)
@@ -46,19 +31,11 @@ class ParseCall:
     store: bool
 
 
-class CreateParams(TypedDict):
-    model: str
-    instructions: str
-    tools: list[FunctionToolParam]
-    tool_choice: ToolChoiceTypes
-    reasoning: dict[str, str] | None
-
-
 class FakeOpenAIClient:
     def __init__(self) -> None:
         self.responses: FakeOpenAIClient = self
         self.create_input: ResponseInputParam | None = None
-        self.create_params: CreateParams | None = None
+        self.create_params: dict | None = None
         self.create_calls: int = 0
         self.parse_params: list[ParseCall] = []
         self.ratings: dict[str, TestOutcome] = {
@@ -67,34 +44,11 @@ class FakeOpenAIClient:
             "concise_response": "pass",
         }
 
-    async def create(
-        self,
-        *,
-        model: str,
-        instructions: str,
-        input: ResponseInputParam,
-        tools: list[FunctionToolParam],
-        tool_choice: ToolChoiceTypes,
-        reasoning: dict[str, str] | None = None,
-    ) -> FakeTutorResponse:
+    async def create(self, *, input: ResponseInputParam, **params) -> Response:
         self.create_calls += 1
         self.create_input = input
-        self.create_params = {
-            "model": model,
-            "instructions": instructions,
-            "tools": tools,
-            "tool_choice": tool_choice,
-            "reasoning": reasoning,
-        }
-        call = ResponseFunctionToolCall(
-            type="function_call",
-            name="talk_to_user",
-            call_id="fake_call",
-            arguments=json.dumps(
-                {"message_to_user": "What output does the assignment require?"}
-            ),
-        )
-        return FakeTutorResponse(output=[call])
+        self.create_params = params
+        return response("What output does the assignment require?")
 
     async def parse(
         self,

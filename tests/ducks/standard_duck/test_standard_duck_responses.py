@@ -20,9 +20,8 @@ from dotenv import load_dotenv
 from openai import AsyncOpenAI
 from typesafe_sdk import AsyncTypeSafeClient
 
-from src.armory.armory import Armory
-from src.armory.talk_tool import TalkTool
-from src.gen_ai.build import build_agent
+from src.workflows.standard_duck.standard_duck_workflow import build_standard_agent
+from src.gen_ai.ai_responses import ResponsesAPI
 from src.gen_ai.jev_responses import JevAPI
 from evaluation.standard_duck.config import case_configuration, load_evaluation_suite
 from evaluation.standard_duck.responses import evaluate_next_response
@@ -40,14 +39,6 @@ from tests.drivers.quest import run_in_workflow
 
 TEST_ROOT = Path(__file__).resolve().parent
 SUITE = load_evaluation_suite(TEST_ROOT / "configs")
-
-
-async def _send_message(*_args: object, **_kwargs: object) -> int:
-    return 1
-
-
-STANDARD_ARMORY = Armory(_send_message)
-STANDARD_ARMORY.scrub_tools(TalkTool(_send_message))
 
 
 def case_id(case: EvaluationCase) -> str:
@@ -72,7 +63,7 @@ async def test_prompt_response(
         )
 
     config = case_configuration(SUITE.config, case)
-    agent = build_agent(
+    agent = build_standard_agent(
         application_config["ducks"]["standard-rubber-duck"]["settings"]["agent"]
     )
     async with (
@@ -85,7 +76,7 @@ async def test_prompt_response(
             config=config,
             transcript=case["transcript"],
             agent=agent,
-            armory=STANDARD_ARMORY,
+            responses_api=ResponsesAPI(application_config["ai_completion_retry_protocol"], client),
             jev_evaluator=CriterionDecisionEvaluator(
                 JevAPI(jev_client),
                 model=config.get("jev_model", "jev-latest"),

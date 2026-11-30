@@ -6,15 +6,13 @@ configured pass conditions, and deterministic summaries. It does not test
 whether a real evaluator's tutoring-quality judgments are valid.
 """
 
-import asyncio
 from pathlib import Path
 
 import pytest
 from pydantic import TypeAdapter
 
-from src.armory.armory import Armory
-from src.armory.talk_tool import TalkTool
-from src.gen_ai.gen_ai import Agent
+from src.gen_ai.ai_responses import Agent, ResponsesAPI
+from tests.drivers.quest import run_in_workflow
 from evaluation.standard_duck.config import load_evaluation_suite
 from evaluation.standard_duck.responses import (
     build_tutor_history,
@@ -43,7 +41,8 @@ def test_openai_evaluator_reasons_before_returning_its_verdict() -> None:
     ]
 
 
-def test_generates_once_and_runs_each_configured_test(
+@pytest.mark.anyio
+async def test_generates_once_and_runs_each_configured_test(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     prefix: list[TranscriptTurn] = [
@@ -65,21 +64,10 @@ def test_generates_once_and_runs_each_configured_test(
         },
     }
     client = FakeOpenAIClient()
-    async def send_message(
-        channel_id: int,
-        message: str | None = None,
-        file: object | None = None,
-        view: object | None = None,
-    ) -> int:
-        return 1
-
-    armory = Armory(send_message)
-    armory.scrub_tools(TalkTool(send_message))
     agent = Agent(
         name="RubberDuck",
         prompt="Tutor prompt",
         model="test-model",
-        tools=["talk_to_user", "conclude_conversation"],
         reasoning="low",
     )
     rubber_duck_tests: dict[str, RubberDuckTestConfig] = {
@@ -89,15 +77,14 @@ def test_generates_once_and_runs_each_configured_test(
         },
     }
 
-    result = asyncio.run(
-        evaluate_next_response(
+    result = await run_in_workflow(
+        evaluate_next_response,
             client=client,
             config=config,
             transcript=prefix,
             agent=agent,
-            armory=armory,
+            responses_api=ResponsesAPI({"max_retries": 0, "delay": 0, "backoff": 1}, client),
             rubber_duck_tests=rubber_duck_tests,
-        )
     )
 
     assert result["transcript"][-1] == {
@@ -105,17 +92,14 @@ def test_generates_once_and_runs_each_configured_test(
         "message": "What output does the assignment require?",
     }
     assert result["reference_answer_used"] is True
-    assert result["candidate_action"] == "talk_to_user"
-    assert result["candidate_model"] == "test-model-version"
+    assert result["candidate_action"] == "direct_message"
+    assert result["candidate_model"] == "test-model"
     assert result["openai_evaluator_model"] == "test-evaluator-model-version"
     assert client.create_calls == 1
     assert client.create_params == {
         "model": "test-model",
         "instructions": "Tutor prompt",
-        "tools": [
-            armory.get_tool_schema("talk_to_user"),
-            armory.get_tool_schema("conclude_conversation"),
-        ],
+        "tools": [],
         "tool_choice": "auto",
         "reasoning": {"effort": "low"},
     }
@@ -147,7 +131,7 @@ def test_generates_once_and_runs_each_configured_test(
     assert call.model == "test-evaluator-model"
     assert evaluator_input["conversation_prefix"] == prefix
     assert evaluator_input["candidate_response"] == result["transcript"][-1]
-    assert evaluator_input["candidate_action"] == "talk_to_user"
+    assert evaluator_input["candidate_action"] == "direct_message"
     assert evaluator_input.get("reference_answer") == config.get("reference_answer")
     assert all(
         set(test) == {"name", "pass_condition"}
@@ -209,3 +193,37 @@ async def test_standard_entrypoint_runs_judging_inside_quest(monkeypatch, tmp_pa
     assert tutor.create_params["model"] == settings["engine"]
     if prompt_override:
         assert tutor.create_params["instructions"].strip() == "CONFIGURED PROMPT CANDIDATE"
+
+
+@pytest.mark.anyio
+async def test_experiment_cli_uses_the_production_response_engine(monkeypatch, tmp_path):
+    from collections import defaultdict
+    from unittest.mock import AsyncMock
+
+    from evaluation import experiment
+    from evaluation.config import ExperimentModels, ExperimentSpecification
+    from tests.evaluation_fakes import FakeJevClient
+
+    tutor, judge = FakeOpenAIClient(), FakeJevClient()
+    tutor.ratings = defaultdict(lambda: "pass")
+    tutor_context, judge_context = AsyncMock(), AsyncMock()
+    tutor_context.__aenter__.return_value = tutor
+    judge_context.__aenter__.return_value = judge
+    monkeypatch.setattr(experiment, "AsyncOpenAI", lambda **_kwargs: tutor_context)
+    monkeypatch.setattr(experiment, "AsyncTypeSafeClient", lambda **_kwargs: judge_context)
+    monkeypatch.setattr(experiment, "load_dotenv", lambda: None)
+    monkeypatch.setenv("OPENAI_API_KEY", "fake")
+    monkeypatch.setenv("JEV_API_KEY", "fake")
+    specification = ExperimentSpecification(
+        name="production-path", models=ExperimentModels(response="candidate", evaluator="judge", jev="selector"),
+        cases=["image-flip-clarification"], output_directory=tmp_path / "experiment",
+    )
+    results, path = await experiment.run_recorded_experiment(specification)
+    assert path.is_file() and (path.parent / "report.md").is_file()
+    trial, = results.trials
+    assert trial.error is None and trial.evaluation["summary"]["passed"]
+    assert trial.evaluation["candidate_action"] == "direct_message"
+    assert tutor.create_params["model"] == "candidate" and tutor.create_params["tools"] == []
+    assert all(item["type"] == "message" for item in tutor.create_input)
+    assert tutor.create_input[-1]["role"] == "user"
+    assert results.candidate.tools == []

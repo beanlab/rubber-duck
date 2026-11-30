@@ -5,11 +5,6 @@ from typing import Generic, Literal, TypeVar
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import NotRequired, Protocol, TypedDict
 
-from evaluation.standard_duck.completion import (
-    CompletionClient,
-    ResponsesCompletionAPI,
-)
-
 
 TestOutcome = Literal["pass", "fail"]
 ApplicabilityOutcome = Literal[
@@ -63,7 +58,7 @@ class ParsedEvaluationResponse(Protocol, Generic[ResponseModel]):
     def output_parsed(self) -> ResponseModel | None: ...
 
 
-class ResponsesAPI(ResponsesCompletionAPI, Protocol):
+class ResponsesAPI(Protocol):
     async def parse(
         self,
         *,
@@ -75,7 +70,7 @@ class ResponsesAPI(ResponsesCompletionAPI, Protocol):
     ) -> ParsedEvaluationResponse[ResponseModel]: ...
 
 
-class EvaluationClient(CompletionClient, Protocol):
+class EvaluationClient(Protocol):
     @property
     def responses(self) -> ResponsesAPI: ...
 

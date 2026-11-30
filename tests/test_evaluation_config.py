@@ -11,8 +11,8 @@ from evaluation.experiment import (
     _select_cases,
     _specification_path,
 )
-from src.gen_ai.build import build_agent
-from src.gen_ai.gen_ai import Agent
+from src.workflows.standard_duck.standard_duck_workflow import build_standard_agent
+from src.gen_ai.ai_responses import Agent
 from src.utils.config_loader import load_configuration
 
 
@@ -41,7 +41,7 @@ def test_pytest_model_defaults() -> None:
         ROOT / "tests/ducks/standard_duck/configs"
     ).config
     application_config = load_configuration(str(ROOT / "production-config.yaml"))
-    response_agent = build_agent(
+    response_agent = build_standard_agent(
         application_config["ducks"]["standard-rubber-duck"]["settings"]["agent"]
     )
 
@@ -63,7 +63,6 @@ def test_experiment_models_override_pytest_defaults() -> None:
         name="RubberDuck",
         prompt="Tutor prompt",
         model="default-response",
-        tools=["talk_to_user"],
     )
     prompt_config = load_evaluation_suite(
         ROOT / "tests/ducks/standard_duck/configs"

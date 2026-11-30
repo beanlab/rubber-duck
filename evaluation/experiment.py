@@ -26,9 +26,8 @@ from evaluation.results import (
     write_results,
 )
 from evaluation.reporting.report import concise_console_summary, write_report
-from src.armory.armory import Armory
-from src.armory.talk_tool import TalkTool
-from src.gen_ai.build import build_agent
+from src.workflows.standard_duck.standard_duck_workflow import build_standard_agent
+from src.gen_ai.ai_responses import Agent, ResponsesAPI
 from src.gen_ai.jev_responses import JevAPI
 from src.utils.config_loader import load_configuration
 from evaluation.standard_duck.config import (
@@ -38,7 +37,6 @@ from evaluation.standard_duck.config import (
 from evaluation.standard_duck.responses import evaluate_next_response
 from evaluation.standard_duck.selection import CriterionDecisionEvaluator
 from evaluation.standard_duck.types import EvaluationCase, EvaluationConfig, EvaluationRun
-from src.gen_ai.gen_ai import Agent
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,10 +49,6 @@ Each YAML file defines one experiment. Run a config by name:
 Complete config reference:
   evaluation/configs/README.md
 """
-
-
-async def _send_message(*_args: object, **_kwargs: object) -> int:
-    return 1
 
 
 def _configure_models(
@@ -86,13 +80,11 @@ async def run_experiment(
     application_config = load_configuration(str(ROOT / "production-config.yaml"))
     agent, evaluation_config, jev_model = _configure_models(
         specification,
-        build_agent(
+        build_standard_agent(
             application_config["ducks"]["standard-rubber-duck"]["settings"]["agent"]
         ),
         suite.config,
     )
-    armory = Armory(_send_message)
-    armory.scrub_tools(TalkTool(_send_message))
     trials: list[TrialResult] = []
     total_trials = len(cases) * specification.repetitions
 
@@ -103,6 +95,7 @@ async def run_experiment(
         AsyncOpenAI(api_key=openai_key) as client,
         AsyncTypeSafeClient(api_key=jev_key) as jev_client,
     ):
+        responses_api = ResponsesAPI(application_config["ai_completion_retry_protocol"], client)
         selector = CriterionDecisionEvaluator(
             JevAPI(jev_client),
             model=jev_model,
@@ -124,7 +117,7 @@ async def run_experiment(
                         config=case_configuration(evaluation_config, case),
                         transcript=case["transcript"],
                         agent=agent,
-                        armory=armory,
+                        responses_api=responses_api,
                         jev_evaluator=selector,
                         rubber_duck_tests=suite.rubber_duck_tests,
                     )
@@ -161,7 +154,7 @@ async def run_experiment(
             name=agent.name,
             prompt=agent.prompt,
             model=agent.model,
-            tools=list(agent.tools),
+            tools=[],
             reasoning=agent.reasoning,
         ),
         trials=trials,
