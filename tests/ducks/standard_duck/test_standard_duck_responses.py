@@ -12,6 +12,7 @@ prefix; it does not establish how the prompt would conduct the complete
 conversation.
 """
 
+import json
 import os
 from pathlib import Path
 
@@ -51,6 +52,7 @@ async def test_prompt_response(
     case: EvaluationCase,
     prompt_case_results: list[tuple[EvaluationCase, EvaluationRun]],
     application_config: dict,
+    record_property,
 ) -> None:
     """Generate one response and apply every configured evaluation test."""
     load_dotenv()
@@ -65,6 +67,23 @@ async def test_prompt_response(
     agent = build_standard_agent(
         application_config["ducks"]["standard-rubber-duck"]["settings"]["agent"]
     )
+    record_property("inputs", json.dumps({
+        "prompt": agent.prompt, "model": agent.model,
+        "grading": config, "rubber_duck_tests": SUITE.rubber_duck_tests,
+    }))
+    record_property("evaluation.Scenario", case["name"])
+    record_property("evaluation.Execution", "One live response from supplied conversation history")
+    record_property("evaluation.Model", agent.model)
+    for turn in case["transcript"]:
+        label = "User" if turn["role"] == "student" else "Duck (history)"
+        record_property(f"evaluation.{label}", turn["message"])
+    record_property("evaluation.Expected", case["reference_answer"])
+    record_property("evaluation.Status", "Generating the duck's next reply")
+
+    def show_response(reply):
+        record_property("evaluation.Duck", reply)
+        record_property("evaluation.Status", "Grading the reply with OpenAI and JEV")
+
     async with (
         AsyncOpenAI(api_key=openai_key) as client,
         AsyncTypeSafeClient(api_key=jev_key) as jev_client,
@@ -81,8 +100,22 @@ async def test_prompt_response(
                 model=config.get("jev_model", "jev-latest"),
             ),
             rubber_duck_tests=SUITE.rubber_duck_tests,
+            on_response=show_response,
         )
 
+    record_property("metric.score", result["summary"]["score"])
+    record_property("metric.jev_score", result["jev"]["summary"]["score"])
+    record_property("metric.grader_agreement", sum(
+        value["rating"] == result["jev"]["tests"][name]["rating"]
+        for name, value in result["tests"].items()
+    ) / len(result["tests"]))
+    record_property("evidence", json.dumps(result))
+    for name, judgment in result["tests"].items():
+        jev = result["jev"]["tests"][name]
+        record_property("evaluation.Check", (
+            f"{name}: OpenAI {judgment['rating'].upper()}; JEV {jev['rating'].upper()} "
+            f"(confidence {jev['confidence']:.2f})\n{judgment['rationale']}"
+        ))
     prompt_case_results.append((case, result))
     print_case_evaluation(case, result)
 

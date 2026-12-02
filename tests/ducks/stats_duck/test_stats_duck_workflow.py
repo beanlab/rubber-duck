@@ -20,13 +20,17 @@ pytestmark = pytest.mark.anyio
 @pytest.mark.parametrize("operation, expected_value", [("mean", 140), ("median", 120)])
 @pytest.mark.docker
 async def test_analysis_workflow(
-    test_app, stats_duck, sandbox, model_responses, mean_order, mean_code, operation, expected_value,
+    test_app, stats_duck, sandbox, model_responses, mean_order, mean_code, operation, expected_value, record_property,
 ):
+    record_property("evaluation.Scenario", f"Calculate {operation} calories from the known cereal dataset")
+    record_property("evaluation.Expected", expected_value)
     order = {**mean_order, "analysis": operation}
     code = mean_code.replace(".mean()", f".{operation}()")
     model_responses.extend(analysis_responses(order, code))
     result = await run_conversation(test_app, stats_duck, [f"Calculate the {operation} calories in the cereal dataset."])
-    assert read_scalar(result.deliveries) == pytest.approx(expected_value)
+    observed = read_scalar(result.deliveries)
+    record_property("evaluation.Observed", observed)
+    assert observed == pytest.approx(expected_value)
     assert 1 <= len(sandbox.executions) <= 2
     assert all(event["channel_id"] == result.context.thread_id for event in result.deliveries)
     assert not test_app.messages.typing_channels

@@ -5,7 +5,9 @@ from itertools import count
 
 
 class MemoryMessages:
-    def __init__(self):
+    def __init__(self, report=None):
+        self.report = report or (lambda name, value: None)
+        self.conversation_channels = set()
         self.events = []
         self.ids = count(1000)
         self.typing_channels = set()
@@ -13,6 +15,14 @@ class MemoryMessages:
     def record(self, kind, channel_id, **content):
         message_id = next(self.ids)
         self.events.append(dict(kind=kind, channel_id=channel_id, id=message_id, **content))
+        speaker = "Duck" if channel_id in self.conversation_channels else "Setup"
+        if kind == "text":
+            self.report(f"evaluation.{speaker}", content["text"])
+        elif kind == "table":
+            table = "\n".join(" | ".join(map(str, row)) for row in [content["header"], *content["rows"]])
+            self.report(f"evaluation.{speaker} table", table)
+        elif kind in {"image", "attachment"}:
+            self.report(f"evaluation.{speaker} artifact", f"{content['filename']} ({len(content['data'])} bytes)")
         return message_id
 
     async def create_thread(self, parent_channel_id, title):

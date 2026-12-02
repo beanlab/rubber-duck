@@ -77,6 +77,12 @@ async def test_generates_once_and_runs_each_configured_test(
         },
     }
 
+    observed_replies = []
+
+    def observe_reply(message):
+        assert not client.parse_params, "Response evidence must be captured before grading starts"
+        observed_replies.append(message)
+
     result = await run_in_workflow(
         evaluate_next_response,
         client=client,
@@ -85,12 +91,14 @@ async def test_generates_once_and_runs_each_configured_test(
         agent=agent,
         responses_api=ResponsesAPI({"max_retries": 0, "delay": 0, "backoff": 1}, client),
         rubber_duck_tests=rubber_duck_tests,
+        on_response=observe_reply,
     )
 
     assert result["transcript"][-1] == {
         "role": "tutor",
         "message": "What output does the assignment require?",
     }
+    assert observed_replies == [result["transcript"][-1]["message"]]
     assert result["reference_answer_used"] is True
     assert result["candidate_action"] == "direct_message"
     assert result["candidate_model"] == "test-model"
@@ -212,15 +220,17 @@ async def test_standard_entrypoint_runs_judging_inside_quest(monkeypatch, tmp_pa
     monkeypatch.setattr(suite, "AsyncOpenAI", open_tutor)
     monkeypatch.setattr(suite, "AsyncTypeSafeClient", open_judge)
     results = []
-    await suite.test_prompt_response(suite.SUITE.cases[0], results, application_config)
+    properties = {}
+    await suite.test_prompt_response(suite.SUITE.cases[0], results, application_config, properties.__setitem__)
     assert tutor.create_calls == 1
     assert judge.models
     assert len(tutor.parse_params) == 1
     assert len(results) == 1 and results[0][1]["summary"]["passed"]
+    assert properties["metric.score"] == 1
+    assert properties["evidence"]
     assert tutor.create_params["model"] == settings["engine"]
     if prompt_override:
         assert tutor.create_params["instructions"].strip() == "CONFIGURED PROMPT CANDIDATE"
-
 
 @pytest.mark.anyio
 async def test_experiment_cli_uses_the_production_response_engine(monkeypatch, tmp_path):

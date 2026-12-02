@@ -64,7 +64,8 @@ class Application:
     containers: dict
     channel_configs: dict
 
-    def message(self, channel_id, content, *, author_id=3):
+    def message(self, channel_id, content, *, author_id=3, report_as="User"):
+        self.messages.report(f"evaluation.{report_as}", content)
         return {
             "guild_id": 1, "channel_id": channel_id, "channel_name": "test",
             "author_id": author_id, "author_name": "student",
@@ -74,7 +75,7 @@ class Application:
 
 
 @asynccontextmanager
-async def open_environment(config, directory, *, client, containers=None, channel_configs=None):
+async def open_environment(config, directory, *, client, containers=None, channel_configs=None, report=None):
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     config = deepcopy(config)
@@ -85,7 +86,7 @@ async def open_environment(config, directory, *, client, containers=None, channe
     previous_handler = signal.getsignal(signal.SIGINT)
     try:
         with Session(engine) as session:
-            messages = MemoryMessages()
+            messages = MemoryMessages(report)
             provider = RecordedResponses(client)
             api = ResponsesAPI(config["ai_completion_retry_protocol"], provider)
             metrics = SQLMetricsHandler(session)
@@ -157,7 +158,7 @@ async def wait_for_turn(app, workflow_id, *, after_event, channel_id=None, queue
 
 async def start_conversation(app, duck, *, channel_id=10, author_id=3, ready_queue="messages"):
     app.ducks[channel_id] = duck
-    opener = app.message(channel_id, "hello duck", author_id=author_id)
+    opener = app.message(channel_id, "hello duck", author_id=author_id, report_as="Setup")
     workflow_id = f"duck-{channel_id}-{opener['message_id']}"
     cursor = len(app.messages.events)
     await app.router.route_message(opener)
@@ -165,6 +166,7 @@ async def start_conversation(app, duck, *, channel_id=10, author_id=3, ready_que
         while (mapping := app.conversations.get(1, author_id, channel_id)) is None:
             await asyncio.sleep(0.001)
     await wait_for_turn(app, workflow_id, after_event=cursor, channel_id=mapping.thread_id, queue_name=ready_queue)
+    app.messages.conversation_channels.add(mapping.thread_id)
     marker = next(event for event in app.messages.events[cursor:]
                   if event.get("text") == STARTED and event["channel_id"] == mapping.thread_id)
     result = ConversationResult(

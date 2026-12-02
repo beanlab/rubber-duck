@@ -1,6 +1,7 @@
 """Generate and grade one Standard Duck response after a fixed prefix."""
 
 import json
+from collections.abc import Callable
 
 from openai.types.responses import EasyInputMessage, ResponseInputParam
 
@@ -108,6 +109,7 @@ async def evaluate_next_response(
     responses_api: ResponsesAPI,
     jev_evaluator: CriterionDecisionEvaluator | None = None,
     rubber_duck_tests: dict[str, RubberDuckTestConfig] | None = None,
+    on_response: Callable[[str], None] | None = None,
 ) -> EvaluationRun:
     """Generate a response, select criteria with JEV, and grade with OpenAI."""
     tests = _evaluation_tests(config)
@@ -126,6 +128,8 @@ async def evaluate_next_response(
     message = str(completion["result"] or "").strip()
     if not message:
         raise RuntimeError("Tutor returned an empty message")
+    if on_response is not None:
+        on_response(message)
     candidate: TranscriptTurn = {"role": "tutor", "message": message}
     context: EvaluatorContext = {
         "conversation_prefix": transcript,

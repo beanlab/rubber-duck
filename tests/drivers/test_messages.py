@@ -8,7 +8,12 @@ pytestmark = pytest.mark.anyio
 
 
 async def test_message_delivery():
-    messages = MemoryMessages()
+    observations = []
+    messages = MemoryMessages(lambda name, value: observations.append((name, value)))
+    await messages.send_text(99, "Starting a thread")
+    assert observations.pop() == ("evaluation.Setup", "Starting a thread")
+    messages.events.clear()
+    messages.conversation_channels.add(10)
     await messages.send_text(10, "hello")
     header, rows = ["value"], [["140"]]
     await messages.send_table(10, header, rows)
@@ -22,6 +27,12 @@ async def test_message_delivery():
     assert messages.events[2]["data"] == b"image bytes"
     assert messages.events[3]["data"] == b"value\n140\n"
     assert {event["channel_id"] for event in messages.events} == {10}
+    assert observations == [
+        ("evaluation.Duck", "hello"),
+        ("evaluation.Duck table", "value\n140"),
+        ("evaluation.Duck artifact", "plot.png (11 bytes)"),
+        ("evaluation.Duck artifact", "result.csv (10 bytes)"),
+    ]
 
 
 

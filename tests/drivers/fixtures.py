@@ -1,6 +1,7 @@
 """Shared application and provider fixtures for duck and driver tests."""
 
 from copy import deepcopy
+import json
 import os
 from pathlib import Path
 
@@ -43,6 +44,12 @@ def application_config(pytestconfig):
 
 
 @pytest.fixture
-async def test_app(application_config, tmp_path, provider_client):
-    async with open_environment(application_config, tmp_path, client=provider_client) as app:
-        yield app
+async def test_app(application_config, tmp_path, provider_client, record_property):
+    mode = "scripted" if isinstance(provider_client, ScriptedClient) else "live"
+    record_property("evaluation.Execution", f"Local application with {mode} models; no Discord")
+    async with open_environment(application_config, tmp_path, client=provider_client, report=record_property) as app:
+        try:
+            yield app
+        finally:
+            app.messages.conversation_channels.clear()
+            record_property("requests", json.dumps([call["request"] for call in app.provider.calls]))
