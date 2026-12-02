@@ -231,36 +231,3 @@ async def test_standard_entrypoint_runs_judging_inside_quest(monkeypatch, tmp_pa
     assert tutor.create_params["model"] == settings["engine"]
     if prompt_override:
         assert tutor.create_params["instructions"].strip() == "CONFIGURED PROMPT CANDIDATE"
-
-@pytest.mark.anyio
-async def test_experiment_cli_uses_the_production_response_engine(monkeypatch, tmp_path):
-    from collections import defaultdict
-    from unittest.mock import AsyncMock
-
-    from evaluation import experiment
-    from evaluation.config import ExperimentModels, ExperimentSpecification
-    from tests.ducks.standard_duck.fakes import FakeJevClient
-
-    tutor, judge = FakeOpenAIClient(), FakeJevClient()
-    tutor.ratings = defaultdict(lambda: "pass")
-    tutor_context, judge_context = AsyncMock(), AsyncMock()
-    tutor_context.__aenter__.return_value = tutor
-    judge_context.__aenter__.return_value = judge
-    monkeypatch.setattr(experiment, "AsyncOpenAI", lambda **_kwargs: tutor_context)
-    monkeypatch.setattr(experiment, "AsyncTypeSafeClient", lambda **_kwargs: judge_context)
-    monkeypatch.setattr(experiment, "load_dotenv", lambda: None)
-    monkeypatch.setenv("OPENAI_API_KEY", "fake")
-    monkeypatch.setenv("JEV_API_KEY", "fake")
-    specification = ExperimentSpecification(
-        name="production-path", models=ExperimentModels(response="candidate", evaluator="judge", jev="selector"),
-        cases=["image-flip-clarification"], output_directory=tmp_path / "experiment",
-    )
-    results, path = await experiment.run_recorded_experiment(specification)
-    assert path.is_file() and (path.parent / "report.md").is_file()
-    trial, = results.trials
-    assert trial.error is None and trial.evaluation["summary"]["passed"]
-    assert trial.evaluation["candidate_action"] == "direct_message"
-    assert tutor.create_params["model"] == "candidate" and tutor.create_params["tools"] == []
-    assert all(item["type"] == "message" for item in tutor.create_input)
-    assert tutor.create_input[-1]["role"] == "user"
-    assert results.candidate.tools == []

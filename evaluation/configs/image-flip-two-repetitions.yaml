@@ -1,14 +1,6 @@
-# Complete field reference: evaluation/configs/README.md
-
 name: image-flip-two-repetitions
-
-models:
-  response: gpt-5.6-luna
-  evaluator: gpt-5.6-luna
-  jev: jev-latest
-
-cases:
-  - image-flip-clarification
-
+tests:
+  - tests/ducks/standard_duck/test_standard_duck_responses.py::test_prompt_response[image-flip-clarification]
+candidates:
+  baseline: production-config.yaml
 repetitions: 2
-output_directory: null

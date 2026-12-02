@@ -1,17 +1,7 @@
-# Complete field reference: evaluation/configs/README.md
-
+# See evaluation/docs/evaluation-design.md for candidate overrides.
 name: standard-duck-baseline
-
-# Every model used by this experiment is declared here.
-models:
-  response: gpt-5.6-luna
-  evaluator: gpt-5.6-sol
-  jev: jev-latest
-
-# Use `all`, or list exact IDs from tests/ducks/standard_duck/configs/cases.yaml.
-cases: all
+tests:
+  - tests/ducks/standard_duck/test_standard_duck_responses.py
+candidates:
+  baseline: production-config.yaml
 repetitions: 3
-
-# Optional. When omitted or null, a timestamped directory is created under
-# evaluation/results/.
-output_directory: null

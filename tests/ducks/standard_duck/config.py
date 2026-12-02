@@ -17,7 +17,7 @@ from tests.ducks.standard_duck.types import (
 
 @dataclass(frozen=True)
 class EvaluationSuite:
-    """Resolved cases and criteria shared by tests and experiments."""
+    """Resolved Standard response cases and grading criteria."""
 
     config: EvaluationConfig
     cases: list[EvaluationCase]

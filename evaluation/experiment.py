@@ -1,247 +1,178 @@
-"""Run a YAML-configured tutor experiment sequentially."""
+"""Run pytest evaluations with live model calls enabled against named configurations."""
 
-import asyncio
+import argparse
+from datetime import datetime, timezone
+import json
 import os
+from pathlib import Path
 import re
+import signal
+import subprocess
 import sys
 import time
-from dataclasses import replace
-from datetime import datetime, timezone
-from pathlib import Path
+from threading import Thread
+import xml.etree.ElementTree as ET
 
-from dotenv import load_dotenv
-from openai import AsyncOpenAI
-from typesafe_sdk import AsyncTypeSafeClient
-
-from evaluation.config import (
-    ExperimentSpecification,
-    load_experiment_specification,
-)
-from evaluation.results import (
-    Candidate,
-    ExperimentResults,
-    TrialError,
-    TrialResult,
-    source_commit,
-    write_results,
-)
-from evaluation.reporting.report import concise_console_summary, write_report
-from src.workflows.standard_duck.standard_duck_workflow import build_standard_agent
-from src.gen_ai.ai_responses import Agent, ResponsesAPI
-from src.utils.config_loader import load_configuration
-from tests.ducks.standard_duck.config import (
-    case_configuration,
-    load_evaluation_suite,
-)
-from tests.ducks.standard_duck.responses import evaluate_next_response
-from tests.ducks.standard_duck.selection import CriterionDecisionEvaluator
-from tests.ducks.standard_duck.types import EvaluationCase, EvaluationConfig, EvaluationRun
-
+from evaluation.config import ExperimentSpecification, load_experiment_specification
+from evaluation.process import stop_process
+from evaluation.pytest_plugin import EVALUATION_PREFIX
+from evaluation.report import CasePresentation, heading, render_summary, run_warning, write_report
+from evaluation.results import ExperimentResults, RunResult, read_test_results, source_commit, write_results
 
 ROOT = Path(__file__).resolve().parents[1]
-PROMPT_CONFIG_DIRECTORY = ROOT / "tests/ducks/standard_duck/configs"
-USAGE = """Usage: ./evaluation/run <experiment-name-or-path>
-
-Each YAML file defines one experiment. Run a config by name:
-  ./evaluation/run standard-duck-baseline
-
-Complete config reference:
-  evaluation/configs/README.md
-"""
 
 
-def _configure_models(
-    specification: ExperimentSpecification,
-    agent: Agent,
-    evaluation_config: EvaluationConfig,
-) -> tuple[Agent, EvaluationConfig, str]:
-    configured_evaluation = evaluation_config.copy()
-    configured_evaluation["evaluator_model"] = specification.models.evaluator
-    configured_evaluation["jev_model"] = specification.models.jev
-    configured_agent = replace(agent, model=specification.models.response)
-    return configured_agent, configured_evaluation, specification.models.jev
+def stream_output(output, log, run):
+    view = None
+    started = 0
+    for line in output:
+        log.write(line)
+        log.flush()
+        if line.startswith(EVALUATION_PREFIX):
+            try:
+                label, value = json.loads(line.removeprefix(EVALUATION_PREFIX))
+            except (ValueError, TypeError):
+                continue
+            if label == "Case":
+                view = CasePresentation(run, value)
+                started = time.monotonic()
+                run.tests.append(view.test)
+            elif label == "Finished" and view is not None:
+                print(view.finish(**value), end="", flush=True)
+                view = None
+            elif label == "Collection error":
+                run.error = f"Collection error: {value}"
+            elif view is not None:
+                print(view.add(label, value), end="", flush=True)
+    if view is not None:
+        print(view.finish("error", time.monotonic() - started, "Evaluation did not finish"), end="", flush=True)
 
 
-async def run_experiment(
-    specification: ExperimentSpecification,
-) -> tuple[ExperimentResults, Path]:
-    load_dotenv()
-    openai_key = os.getenv("OPENAI_API_KEY")
-    jev_key = os.getenv("JEV_API_KEY")
-    if not openai_key or not jev_key:
-        raise RuntimeError("OPENAI_API_KEY and JEV_API_KEY are required")
+def run_tests(run: RunResult, specification: ExperimentSpecification, config: Path):
+    directory = Path(run.directory)
+    directory.mkdir(parents=True)
+    report = directory / "results.xml"
+    command = [
+        sys.executable, "-u", "-m", "pytest", *specification.tests,
+        "-p", "evaluation.pytest_plugin", "--config", str(config),
+        "--junitxml", str(report), "-o", "junit_family=xunit1", "-v", "-s", "--tb=short",
+        "--log-cli-level=INFO",
+        "--run-live",
+    ]
+    with (directory / "pytest.log").open("w", encoding="utf-8") as log:
+        process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   text=True, encoding="utf-8", errors="replace",
+                                   start_new_session=os.name == "posix")
+        reader = Thread(target=stream_output, args=(process.stdout, log, run), daemon=True)
+        reader.start()
+        try:
+            run.exit_code = process.wait(timeout=specification.timeout_seconds)
+        except subprocess.TimeoutExpired:
+            run.error = f"Timed out after {specification.timeout_seconds:g}s"
+            return
+        except KeyboardInterrupt:
+            run.error = "Interrupted"
+            raise
+        finally:
+            stop_process(process)
+            reader.join()
+            process.stdout.close()
+    if run.error and run.error.startswith("Collection error:"):
+        return
+    run.collected = json.loads(report.with_suffix(".collection.json").read_text(encoding="utf-8"))
+    run.tests = read_test_results(report)
+    if run.exit_code not in (0, 1):
+        run.error = f"pytest exited with code {run.exit_code}; see pytest.log"
+    elif not run.collected or len(run.collected) != len(set(run.collected)):
+        run.error = "Expected a nonempty set of unique tests"
+    elif set(run.collected) != {test.nodeid for test in run.tests}:
+        run.error = "Collected tests and reported outcomes differ"
+    else:
+        run.error = None
 
-    suite = load_evaluation_suite(PROMPT_CONFIG_DIRECTORY)
-    cases = _select_cases(
-        suite.cases,
-        None if specification.cases == "all" else specification.cases,
-    )
-    application_config = load_configuration(str(ROOT / "production-config.yaml"))
-    agent, evaluation_config, jev_model = _configure_models(
-        specification,
-        build_standard_agent(
-            application_config["ducks"]["standard-rubber-duck"]["settings"]["agent"]
-        ),
-        suite.config,
-    )
-    trials: list[TrialResult] = []
-    total_trials = len(cases) * specification.repetitions
 
-    print(f"Experiment: {specification.name}", flush=True)
-    print(f"Running {total_trials} trials\n", flush=True)
-
-    async with (
-        AsyncOpenAI(api_key=openai_key) as client,
-        AsyncTypeSafeClient(api_key=jev_key) as jev_client,
-    ):
-        responses_api = ResponsesAPI(application_config["ai_completion_retry_protocol"], client)
-        selector = CriterionDecisionEvaluator(
-            jev_client,
-            model=jev_model,
-        )
-        for case in cases:
-            for repetition in range(1, specification.repetitions + 1):
-                trial_number = len(trials) + 1
-                print(
-                    f"[{trial_number}/{total_trials}] START {case['id']} — "
-                    f"repetition {repetition}",
-                    flush=True,
-                )
-                started = time.perf_counter()
-                evaluation = None
-                error = None
-                try:
-                    evaluation = await evaluate_next_response(
-                        client=client,
-                        config=case_configuration(evaluation_config, case),
-                        transcript=case["transcript"],
-                        agent=agent,
-                        responses_api=responses_api,
-                        jev_evaluator=selector,
-                        rubber_duck_tests=suite.rubber_duck_tests,
-                    )
-                except Exception as exception:
-                    error = TrialError(
-                        type=exception.__class__.__name__,
-                        message=str(exception),
-                    )
-                duration_seconds = time.perf_counter() - started
-                trials.append(
-                    TrialResult(
-                        case_id=case["id"],
-                        case_name=case["name"],
-                        repetition=repetition,
-                        duration_seconds=duration_seconds,
-                        evaluation=evaluation,
-                        error=error,
-                    )
-                )
-                print(
-                    f"[{trial_number}/{total_trials}] DONE {case['id']} — "
-                    f"repetition {repetition} — "
-                    f"{_trial_console_result(evaluation, error)} — "
-                    f"{duration_seconds:.1f}s",
-                    flush=True,
-                )
-
+def run_experiment(specification: ExperimentSpecification) -> tuple[ExperimentResults, Path]:
+    candidates = {name: (ROOT / path).resolve() for name, path in specification.candidates.items()}
+    for config in candidates.values():
+        if not config.is_file():
+            raise FileNotFoundError(config)
+    now = datetime.now(timezone.utc)
+    name = re.sub(r"[^a-zA-Z0-9_-]", "-", specification.name)
+    directory = ROOT / (specification.output_directory or (
+        Path("evaluation/results") / f"{now:%Y%m%dT%H%M%S%fZ}-{name}"
+    ))
+    # Refuse to overwrite a previous experiment's evidence.
+    directory.mkdir(parents=True, exist_ok=False)
     results = ExperimentResults(
         name=specification.name,
-        created_at=datetime.now(timezone.utc),
+        created_at=now.isoformat(),
         source_commit=source_commit(ROOT),
+        tests=specification.tests,
+        candidates={name: str(path) for name, path in candidates.items()},
         repetitions=specification.repetitions,
-        candidate=Candidate(
-            name=agent.name,
-            prompt=agent.prompt,
-            model=agent.model,
-            tools=[],
-            reasoning=agent.reasoning,
-        ),
-        trials=trials,
     )
-    result_path = write_results(_output_directory(specification), results)
-    report_path = write_report(result_path.parent, results)
-    print()
-    for line in concise_console_summary(results):
-        print(line)
-    print(f"  Readable report: {report_path}")
-    print(f"  Complete results: {result_path}")
-    return results, result_path
-
-
-async def run_recorded_experiment(
-    specification: ExperimentSpecification,
-) -> tuple[ExperimentResults, Path]:
-    """Run an experiment inside the Quest context required by stepped APIs."""
-    from quest import Historian, NoopSerializer
-
-    history: list[object] = []
-    historian = Historian(
-        workflow_id=f"experiment:{specification.name}",
-        workflow=run_experiment,
-        history=history,
-        serializer=NoopSerializer(),
-    )
-    return await historian.run(specification)
-
-
-def _trial_console_result(
-    evaluation: EvaluationRun | None,
-    error: TrialError | None,
-) -> str:
-    if error is not None:
-        return f"ERROR ({error.type})"
-    if evaluation is None:
-        return "INCOMPLETE"
-    if evaluation["summary"]["passed"]:
-        return "PASS"
-    failed = ", ".join(evaluation["summary"]["blocking_tests"])
-    return f"FAIL ({failed})"
-
-
-def _select_cases(
-    available: list[EvaluationCase],
-    selected_ids: list[str] | None,
-) -> list[EvaluationCase]:
-    if selected_ids is None:
-        return available
-    by_id = {case["id"]: case for case in available}
-    unknown = [case_id for case_id in selected_ids if case_id not in by_id]
-    if unknown:
-        raise ValueError(f"Unknown cases: {unknown}")
-    return [by_id[case_id] for case_id in selected_ids]
-
-
-def _output_directory(specification: ExperimentSpecification) -> Path:
-    if specification.output_directory is not None:
-        path = specification.output_directory
-        return path if path.is_absolute() else ROOT / path
-    safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "-", specification.name).strip("-")
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
-    return ROOT / "evaluation/results" / f"{timestamp}-{safe_name or 'experiment'}"
+    print(heading(f"Prompt evaluation: {specification.name}"), end="", flush=True)
+    population = None
+    try:
+        for index, (candidate, config) in enumerate(candidates.items(), 1):
+            for repetition in range(1, specification.repetitions + 1):
+                run = RunResult(candidate, repetition, str(directory / f"{index:02d}-r{repetition}"))
+                results.runs.append(run)
+                write_results(directory, results)
+                try:
+                    run_tests(run, specification, config)
+                except KeyboardInterrupt:
+                    print(run_warning(run), end="", flush=True)
+                    raise
+                except (OSError, ValueError, KeyError, ET.ParseError) as exception:
+                    run.error = f"{type(exception).__name__}: {exception}"
+                if run.error is None:
+                    selected = set(run.collected)
+                    if population is None:
+                        population = selected
+                    elif population != selected:
+                        run.error = "Different tests collected across candidates or repetitions"
+                write_results(directory, results)
+                print(run_warning(run), end="", flush=True)
+    finally:
+        write_results(directory, results)
+        write_report(directory, results)
+        print(render_summary(results), end="", flush=True)
+    return results, directory / "results.json"
 
 
 def _specification_path(value: str) -> Path:
     path = Path(value)
-    if path.suffix or path.parent != Path("."):
-        return path
-    return ROOT / "evaluation/configs" / f"{value}.yaml"
+    return ROOT / "evaluation/configs" / f"{value}.yaml" if path.parent == Path(".") and not path.suffix else path
 
 
-def main() -> int:
-    if len(sys.argv) == 2 and sys.argv[1] in {"-h", "--help"}:
-        print(USAGE)
-        return 0
-    if len(sys.argv) != 2:
-        print(USAGE, file=sys.stderr)
-        return 2
+def _interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, epilog="See evaluation/docs/evaluation-design.md")
+    parser.add_argument("experiment", help="YAML path or name from evaluation/configs")
+    # Keep existing commands valid; evaluation always enables live pytest cases.
+    parser.add_argument("--run-live", action="store_true", help=argparse.SUPPRESS)
+    arguments = parser.parse_args(argv)
+    previous = signal.signal(signal.SIGTERM, _interrupt)
     try:
-        specification = load_experiment_specification(_specification_path(sys.argv[1]))
-        results, _ = asyncio.run(run_recorded_experiment(specification))
-    except (OSError, RuntimeError, ValueError) as exception:
-        print(f"Experiment error: {exception}", file=sys.stderr)
+        results, path = run_experiment(
+            load_experiment_specification(_specification_path(arguments.experiment)),
+        )
+    except KeyboardInterrupt:
+        return 130
+    except (OSError, ValueError) as exception:
+        print(str(exception), file=sys.stderr)
         return 2
-    return 1 if any(trial.error is not None for trial in results.trials) else 0
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    print(f"Results: {path}\nReport: {path.parent / 'report.md'}")
+    if any(not run.complete for run in results.runs):
+        return 2
+    return int(any(test.outcome == "failed" for run in results.runs for test in run.tests))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

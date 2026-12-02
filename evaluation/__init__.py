@@ -1,2 +1,1 @@
-
-"""Application evaluation, prompt experiments, and shared test support."""
+"""Run pytest evaluations against prompt candidates and compare their outcomes."""
