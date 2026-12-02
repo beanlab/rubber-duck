@@ -5,7 +5,7 @@ from pathlib import Path
 from evaluation.reporting.charts import heatmap_filename, render_charts
 from evaluation.results import ExperimentResults, TrialResult, trial_filename
 from evaluation.reporting.summary import ExperimentSummary, build_summary
-from evaluation.standard_duck.types import EvaluationRun, TestResult
+from tests.ducks.standard_duck.types import EvaluationRun, TestResult
 
 
 def write_report(directory: Path, results: ExperimentResults) -> Path:

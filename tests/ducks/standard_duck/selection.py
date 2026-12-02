@@ -4,7 +4,7 @@ from collections.abc import Mapping
 
 from typesafe_sdk import AsyncTypeSafeClient, Choice, ChoiceAnswer, JSONContent, SystemOneResponse
 
-from evaluation.standard_duck.types import (
+from tests.ducks.standard_duck.types import (
     ApplicabilityOutcome,
     EvaluationSummary,
     EvaluationTestConfig,

@@ -13,23 +13,23 @@ from pydantic import TypeAdapter
 
 from src.gen_ai.ai_responses import Agent, ResponsesAPI
 from tests.drivers.quest import run_in_workflow
-from evaluation.standard_duck.config import load_evaluation_suite
-from evaluation.standard_duck.responses import (
+from tests.ducks.standard_duck.config import load_evaluation_suite
+from tests.ducks.standard_duck.responses import (
     build_tutor_history,
     evaluate_next_response,
 )
-from evaluation.standard_duck.console import print_prompt_summary
-from evaluation.standard_duck.types import (
+from tests.ducks.standard_duck.console import print_prompt_summary
+from tests.ducks.standard_duck.types import (
     CombinedEvaluationResult,
     EvaluatorRequest,
     NamedEvaluationResult,
     RubberDuckTestConfig,
     TranscriptTurn,
 )
-from tests.evaluation_fakes import FakeOpenAIClient
+from tests.ducks.standard_duck.fakes import FakeOpenAIClient
 
 
-PROMPT_CONFIG_DIRECTORY = Path(__file__).resolve().parent / "ducks/standard_duck/configs"
+PROMPT_CONFIG_DIRECTORY = Path(__file__).resolve().parent / "configs"
 
 
 def test_openai_evaluator_reasons_before_returning_its_verdict() -> None:
@@ -183,10 +183,10 @@ async def test_standard_entrypoint_runs_judging_inside_quest(monkeypatch, tmp_pa
     from contextlib import asynccontextmanager
 
     import tests.ducks.standard_duck.test_standard_duck_responses as suite
-    from tests.evaluation_fakes import FakeJevClient
+    from tests.ducks.standard_duck.fakes import FakeJevClient
     from src.utils.config_loader import load_configuration
 
-    application_config = load_configuration(str(Path(__file__).resolve().parents[1] / "production-config.yaml"))
+    application_config = load_configuration(str(Path(__file__).resolve().parents[3] / "production-config.yaml"))
     settings = application_config["ducks"]["standard-rubber-duck"]["settings"]["agent"]
     if prompt_override:
         prompt = tmp_path / "candidate.md"
@@ -229,7 +229,7 @@ async def test_experiment_cli_uses_the_production_response_engine(monkeypatch, t
 
     from evaluation import experiment
     from evaluation.config import ExperimentModels, ExperimentSpecification
-    from tests.evaluation_fakes import FakeJevClient
+    from tests.ducks.standard_duck.fakes import FakeJevClient
 
     tutor, judge = FakeOpenAIClient(), FakeJevClient()
     tutor.ratings = defaultdict(lambda: "pass")

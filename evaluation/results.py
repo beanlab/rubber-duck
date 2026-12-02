@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from evaluation.standard_duck.types import EvaluationRun
+from tests.ducks.standard_duck.types import EvaluationRun
 
 
 class ResultModel(BaseModel):

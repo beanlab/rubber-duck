@@ -8,7 +8,7 @@ from openai.types.responses import Response, ResponseInputParam
 from pydantic import BaseModel, TypeAdapter
 from typesafe_sdk import JSONContent, Question, SystemOneResponse
 
-from evaluation.standard_duck.types import (
+from tests.ducks.standard_duck.types import (
     EvaluatorRequest,
     ResponseModel,
     TestOutcome,

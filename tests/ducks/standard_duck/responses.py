@@ -5,8 +5,8 @@ import json
 from openai.types.responses import EasyInputMessage, ResponseInputParam
 
 from src.gen_ai.ai_responses import Agent, ResponsesAPI
-from evaluation.standard_duck.selection import CriterionDecisionEvaluator
-from evaluation.standard_duck.types import (
+from tests.ducks.standard_duck.selection import CriterionDecisionEvaluator
+from tests.ducks.standard_duck.types import (
     CombinedEvaluationResult,
     EvaluationClient,
     EvaluationConfig,

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy import select
 
-from evaluation.standard_duck.responses import build_tutor_history
+from tests.ducks.standard_duck.responses import build_tutor_history
 from src.duck_protocols import DuckContext
 from src.storage.sql_metrics import MessagesModel
 from tests.drivers.application import run_conversation

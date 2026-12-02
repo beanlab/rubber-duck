@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+
+from evaluation.process import stop_process
 import docker
 
 APPLICATION_ROOT = Path(__file__).resolve().parents[2]
@@ -20,39 +22,9 @@ _DISCORD_PROCESSES: list[subprocess.Popen] = []
 _CLEANUP_REGISTERED = False
 _PREVIOUS_SIGNAL_HANDLERS = {}
 
-
-def terminate_discord_process(process: subprocess.Popen) -> None:
-    if process.poll() is not None:
-        return
-
-    if os.name == "posix":
-        try:
-            os.killpg(process.pid, signal.SIGINT)
-        except ProcessLookupError:
-            return
-        except OSError:
-            process.terminate()
-    else:
-        process.terminate()
-
-    try:
-        process.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        if os.name == "posix":
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                return
-            except OSError:
-                process.kill()
-        else:
-            process.kill()
-        process.wait()
-
-
 def cleanup_discord_processes() -> None:
     for process in list(_DISCORD_PROCESSES):
-        terminate_discord_process(process)
+        stop_process(process)
 
 
 def handle_exit_signal(signum, frame) -> None:
@@ -145,7 +117,7 @@ async def run_discord_application(config_path: Path, admin_channel_id: int, acto
                 )
                 register_discord_process_cleanup(process)
                 cleanup.callback(unregister_discord_process_cleanup, process)
-                cleanup.callback(terminate_discord_process, process)
+                cleanup.callback(stop_process, process)
 
                 try:
                     admin_channel = await listener.fetch_channel(admin_channel_id)

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from evaluation.pricing import summarize_usage
+from tests.e2e.pricing import summarize_usage
 from src.storage.sql_connection import create_sql_session
 from src.storage.sql_metrics import UsageModel
 
@@ -72,3 +72,32 @@ def conversation_cost_report(testerbot, rubber_duck_config):
         f"cost=${total['cost_usd']:.6f}"
     )
     return report
+
+
+class UsageCollector:
+    def __init__(self):
+        self.rows = []
+
+    async def record_usage(
+        self,
+        guild_id,
+        parent_channel_id,
+        conversation_id,
+        user_id,
+        model,
+        input_tokens,
+        output_tokens,
+        cached_tokens=0,
+        reasoning_tokens=0,
+    ):
+        self.rows.append({
+            "guild_id": guild_id,
+            "parent_channel_id": parent_channel_id,
+            "conversation_id": conversation_id,
+            "user_id": user_id,
+            "model": model,
+            "input_tokens": int(input_tokens or 0),
+            "output_tokens": int(output_tokens or 0),
+            "cached_tokens": int(cached_tokens or 0),
+            "reasoning_tokens": int(reasoning_tokens or 0),
+        })

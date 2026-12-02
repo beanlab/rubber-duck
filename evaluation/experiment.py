@@ -29,13 +29,13 @@ from evaluation.reporting.report import concise_console_summary, write_report
 from src.workflows.standard_duck.standard_duck_workflow import build_standard_agent
 from src.gen_ai.ai_responses import Agent, ResponsesAPI
 from src.utils.config_loader import load_configuration
-from evaluation.standard_duck.config import (
+from tests.ducks.standard_duck.config import (
     case_configuration,
     load_evaluation_suite,
 )
-from evaluation.standard_duck.responses import evaluate_next_response
-from evaluation.standard_duck.selection import CriterionDecisionEvaluator
-from evaluation.standard_duck.types import EvaluationCase, EvaluationConfig, EvaluationRun
+from tests.ducks.standard_duck.responses import evaluate_next_response
+from tests.ducks.standard_duck.selection import CriterionDecisionEvaluator
+from tests.ducks.standard_duck.types import EvaluationCase, EvaluationConfig, EvaluationRun
 
 
 ROOT = Path(__file__).resolve().parents[1]

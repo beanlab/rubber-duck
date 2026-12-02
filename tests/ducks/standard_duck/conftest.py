@@ -2,8 +2,8 @@
 
 import pytest
 
-from evaluation.standard_duck.console import print_prompt_summary
-from evaluation.standard_duck.types import EvaluationCase, EvaluationRun
+from tests.ducks.standard_duck.console import print_prompt_summary
+from tests.ducks.standard_duck.types import EvaluationCase, EvaluationRun
 
 
 PROMPT_CASE_RESULTS: list[tuple[EvaluationCase, EvaluationRun]] = []

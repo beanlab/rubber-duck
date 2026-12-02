@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from evaluation.grading import PostConversationAssessment, assess_conversation
+from tests.e2e.grading import PostConversationAssessment, assess_conversation
 from src.gen_ai.gen_ai import Agent
 from tests.drivers.quest import run_in_workflow
 from .usage import conversation_cost_report

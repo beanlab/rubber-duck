@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from evaluation.standard_duck.console import print_prompt_summary
-from evaluation.standard_duck.types import EvaluationCase, EvaluationRun
+from tests.ducks.standard_duck.console import print_prompt_summary
+from tests.ducks.standard_duck.types import EvaluationCase, EvaluationRun
 from evaluation.reporting.report import (
     concise_console_summary,
     render_report,

@@ -1,6 +1,6 @@
 """Terminal reporting for fixed-prefix tutor response evaluations."""
 
-from evaluation.standard_duck.types import (
+from tests.ducks.standard_duck.types import (
     EvaluationCase,
     EvaluationRun,
     TestResult,

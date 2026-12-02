@@ -9,7 +9,7 @@ import pytest
 
 from tests.e2e.conftest import get_rubber_duck_config_path, rubber_duck_config_path
 from src.utils.config_loader import load_configuration
-from tests.e2e.application import remove_discord_container, run_discord_application, terminate_discord_process
+from tests.e2e.application import remove_discord_container, run_discord_application, stop_process
 
 
 def test_discord_requires_an_explicit_config():
@@ -50,7 +50,7 @@ async def test_discord_startup_failure_cleans_up_application(monkeypatch, tmp_pa
     monkeypatch.setattr("tests.e2e.application.subprocess.Popen", Mock(return_value=process))
     monkeypatch.setattr("tests.e2e.application.register_discord_process_cleanup", Mock())
     monkeypatch.setattr("tests.e2e.application.unregister_discord_process_cleanup", unregister)
-    monkeypatch.setattr("tests.e2e.application.terminate_discord_process", terminate)
+    monkeypatch.setattr("tests.e2e.application.stop_process", terminate)
     with pytest.raises(RuntimeError, match="channel unavailable"):
         async with run_discord_application(tmp_path / "config.yaml", 99, "unused", ("owned-sandbox",)):
             pytest.fail("Startup should have failed before yielding")
@@ -91,6 +91,6 @@ def test_discord_application_gets_a_graceful_interrupt(monkeypatch):
     process.poll.return_value = None
     kill = Mock()
     monkeypatch.setattr("tests.e2e.application.os.killpg", kill)
-    terminate_discord_process(process)
+    stop_process(process)
     kill.assert_called_once_with(123, signal.SIGINT)
     process.wait.assert_called_once_with(timeout=10)

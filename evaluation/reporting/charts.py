@@ -5,7 +5,7 @@ from typing import Literal
 
 from evaluation.results import ExperimentResults, TrialResult
 from evaluation.reporting.summary import ExperimentSummary
-from evaluation.standard_duck.types import TestOutcome
+from tests.ducks.standard_duck.types import TestOutcome
 
 
 def render_charts(

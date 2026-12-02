@@ -4,7 +4,7 @@ from pathlib import Path
 
 from evaluation.config import ExperimentModels, ExperimentSpecification
 from evaluation.config import load_experiment_specification
-from evaluation.standard_duck.config import case_configuration, load_evaluation_suite
+from tests.ducks.standard_duck.config import case_configuration, load_evaluation_suite
 from evaluation.experiment import (
     ROOT,
     _configure_models,

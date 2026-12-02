@@ -22,14 +22,14 @@ from typesafe_sdk import AsyncTypeSafeClient
 
 from src.workflows.standard_duck.standard_duck_workflow import build_standard_agent
 from src.gen_ai.ai_responses import ResponsesAPI
-from evaluation.standard_duck.config import case_configuration, load_evaluation_suite
-from evaluation.standard_duck.responses import evaluate_next_response
-from evaluation.standard_duck.console import (
+from tests.ducks.standard_duck.config import case_configuration, load_evaluation_suite
+from tests.ducks.standard_duck.responses import evaluate_next_response
+from tests.ducks.standard_duck.console import (
     evaluation_failure_message,
     print_case_evaluation,
 )
-from evaluation.standard_duck.selection import CriterionDecisionEvaluator
-from evaluation.standard_duck.types import (
+from tests.ducks.standard_duck.selection import CriterionDecisionEvaluator
+from tests.ducks.standard_duck.types import (
     EvaluationCase,
     EvaluationRun,
 )

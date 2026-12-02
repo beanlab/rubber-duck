@@ -8,7 +8,7 @@ import pytest
 import yaml
 from dotenv import load_dotenv
 
-from evaluation.results import UsageCollector
+from .usage import UsageCollector
 from src.gen_ai.gen_ai import Agent
 from src.utils.config_loader import load_configuration
 from tests.e2e.application import DISCORD_STARTUP_TIMEOUT, run_discord_application

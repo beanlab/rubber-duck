@@ -6,7 +6,7 @@ from pathlib import Path
 import yaml
 from pydantic import TypeAdapter
 
-from evaluation.standard_duck.types import (
+from tests.ducks.standard_duck.types import (
     EvaluationCase,
     EvaluationCasesFile,
     EvaluationConfig,

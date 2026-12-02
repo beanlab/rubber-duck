@@ -1,13 +1,13 @@
 import pytest
 from typesafe_sdk import Choice
 
-from evaluation.standard_duck.selection import CriterionDecisionEvaluator
-from evaluation.standard_duck.types import (
+from tests.ducks.standard_duck.selection import CriterionDecisionEvaluator
+from tests.ducks.standard_duck.types import (
     EvaluationTestConfig,
     EvaluatorContext,
     RubberDuckTestConfig,
 )
-from tests.evaluation_fakes import FakeJevClient
+from tests.ducks.standard_duck.fakes import FakeJevClient
 
 
 @pytest.mark.anyio
