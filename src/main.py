@@ -31,10 +31,9 @@ from .utils.logger import add_console_handler, add_file_handler, duck_logger, fi
 from .utils.protocols import ToolCache
 from .utils.python_exec_container import build_containers
 from .utils.persistent_queue import PersistentQueue
-
-
-CONVERSATION_REVIEW_BUILDER = (
-    "src.workflows.conversation_review.conversation_review_workflow:build"
+from .workflows.conversation_review.notifier import (
+    CONVERSATION_REVIEW_BUILDER,
+    FeedbackNotifier,
 )
 
 
@@ -310,6 +309,13 @@ async def main(config: Config, log_path: Path | None):
                 bot.set_duck_app(app, admin_channel)
 
                 tasks = [bot.start(os.environ["DISCORD_TOKEN"])]
+                notifier = FeedbackNotifier(
+                    feedback_manager,
+                    bot.send_text,
+                    config["servers"].values(),
+                )
+                tasks.append(notifier.start())
+
                 cache_cleaner = build_cache_cleaner(tool_caches, config)
                 if cache_cleaner:
                     tasks.append(cache_cleaner.start())

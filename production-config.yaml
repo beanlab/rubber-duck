@@ -271,10 +271,6 @@ admin_settings:
   admin_role_id: 933123843038535741
   log_level: WARNING
 
-feedback_notifier_settings:
-  feedback_check_hour: 9
-  feedback_check_minute: 0
-
 ai_completion_retry_protocol:
   max_retries: 2
   delay: 2

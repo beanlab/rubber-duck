@@ -22,11 +22,6 @@ class AgentMessage(TypedDict):
 HistoryType = ResponseInputItemParam
 
 
-class FeedbackNotifierSettings(TypedDict):
-    feedback_check_hour: int
-    feedback_check_minute: int
-
-
 class FeedbackConfig(TypedDict):
     ta_review_channel_id: int
     reviewer_role_id: int | None
@@ -203,7 +198,6 @@ class Config(TypedDict):
     agents_as_tools: NotRequired[dict[str, AgentAsToolSettings]]
     admin_settings: AdminSettings
     ai_completion_retry_protocol: RetryProtocol
-    feedback_notifier_settings: NotRequired[FeedbackNotifierSettings]
     reporter_settings: ReporterConfig
     sender_email: NotRequired[str]
     bot_friends: NotRequired[list[int]]

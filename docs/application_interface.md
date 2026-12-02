@@ -275,7 +275,6 @@ Required top-level runtime sections include:
 
 Optional sections include:
 
-- `feedback_notifier_settings`
 - `cache_cleanup_settings`
 - `agents_as_tools`
 
