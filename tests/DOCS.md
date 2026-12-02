@@ -26,7 +26,7 @@ and observation. E2E tests launch the actual application through Discord.
 | `ducks/conversation_review/test_conversation_review_workflow.py` | Reviewer reactions/comments through SQL, links, skips, and timeout requeue |
 | `drivers/` | Local application, Quest context, message capture, provider control, and Python execution |
 | `e2e/` | App process lifecycle, simulated Discord learner, conversations, scenarios, and assessors |
-| `test_evaluation_*.py` | Configuration, production response generation, grading selection, CLI execution, and reports |
+| `test_evaluation_*.py` | Experiment configuration, real pytest subprocess execution, prompt injection, and comparison reports |
 
 Tests of drivers live beside those drivers. E2E helper checks live beside the E2E
 code. Test inputs belong to their duck. Root conftest registers the application
@@ -74,7 +74,7 @@ define the ducks selected by the test command. Tests can also override the
 `application_config` fixture directly. Stats stage prompt candidates use `settings.stage_prompt_files`; the Stats
 fixture stages these during construction without editing production files.
 
-Standard response evaluations and the experiment CLI use the production
+Standard response evaluations use the production
 `build_standard_agent` and `ResponsesAPI`. Prefixes contain ordinary user/assistant
 messages and the same initial greeting as the app. An offline parity test guards
 that contract. These are fixed-prefix response evaluations; full Standard
@@ -83,6 +83,8 @@ histories are not directly comparable to this corrected input protocol.
 JEV selection and comparison call the installed TypeSafe SDK directly. The
 response evaluation has one flow: generate, select criteria, grade,
 and summarize. There is no prepared-response object or separate completion API.
+Its configuration, generation, grading, and console helpers live alongside the
+Standard tests; their component tests live there too.
 
 ```bash
 poetry run pytest tests/ducks/stats_duck -m prompt_eval --run-live --config local-testing-configs/local_stats_config.yaml
@@ -100,6 +102,40 @@ poetry run pytest tests/ducks/stats_duck -m prompt_eval --run-live --config loca
 
 Keep fixture setup and message driving shared. Keep expected results and checks in
 that duck's tests. Adding a case should not require a new driver or grading layer.
+
+## Comparing prompt candidates
+
+`evaluation/` runs the same pytest cases against named application configs. It
+owns repetitions, subprocess cleanup, JSON evidence, and a Markdown comparison.
+Cases, grading rules, and quality assertions remain in pytest. Neither duck needs
+another case format or an experiment-specific execution path.
+
+```bash
+./evaluation/run image-flip-two-repetitions
+./evaluation/run stats-duck-baseline
+```
+
+See the [evaluation design and usage](../evaluation/docs/evaluation-design.md)
+for the small YAML format and Standard/Stats candidate examples. The same
+`--config` injection works when running pytest directly. Optional measurements
+use `record_property("metric.score", score)`; ordinary assertions need no adapter.
+Skips and execution errors are incomplete evaluations, not quality successes.
+Evaluation enables real model calls by default; ordinary pytest runs still need
+`--run-live` for prompt evaluations. The selected tests determine whether Discord
+is involved.
+`report.md` contains only the prompt-level summary: trial counts, completion, and
+mean metrics per candidate. `cases.md` groups the trial rows by capability, with
+links to individual assessment pages under `evidence/`. Conversations stay on
+those pages, so the overview remains compact even with many responses.
+The terminal retains live progress and prints the same final prompt summary.
+Raw pytest output and infrastructure logs stay in `pytest.log`. Use `record_property`
+fixture to add test-owned details, such as `record_property("evaluation.Expected", 140)`
+and `record_property("evaluation.Observed", observed)`. The final candidate
+summary includes case outcomes and available metrics. Individual pages include
+the expectations, observations, grading explanations, and conversation evidence.
+Setup notifications and technical details remain in the complete evidence,
+outside both presentation views. `results.json` stores structured objects and
+arrays, including ordered evaluation entries with `label` and `value` fields.
 
 ## E2E conversations
 
@@ -160,6 +196,6 @@ The SQL resume test checks a suspended workflow, queue alias restoration, and
 avoiding repeated completed steps. It does not establish whole-app recovery after
 a process crash, exactly-once Python execution, or replay-safe artifact delivery.
 Plot tests verify delivery and image validity, not statistical or visual fidelity.
-Unused declaration-only experiment APIs have been removed. Experiment comparison
-orchestration and grader calibration remain design requirements;
-see the [evaluation design](../evaluation/docs/evaluation-design.md).
+The experiment runner now invokes pytest for controlled candidate comparisons.
+Grader calibration remains separate work; see the
+[evaluation design](../evaluation/docs/evaluation-design.md).
