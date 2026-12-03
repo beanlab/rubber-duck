@@ -43,8 +43,7 @@ class DuckOrchestrator:
     @step
     async def _setup_thread(self, message: Message) -> int:
         conversation = await self._setup_conversation(
-            message['guild_id'], message['channel_id'],
-            message['author_id'], message['author_mention'],
+            message, self._get_duck(message['channel_id']).name,
         )
         return conversation.thread_id
 

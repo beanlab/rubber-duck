@@ -7,6 +7,11 @@ CHANNEL_ID = int
 DUCK_WEIGHT = float
 DUCK_NAME = str
 
+DUCK_DISPLAY_NAMES = {
+    "standard-rubber-duck": "Standard Rubber Duck",
+    "stats-duck": "Stats Duck",
+}
+
 
 class FileData(TypedDict):
     filename: str

@@ -22,6 +22,11 @@ async def test_conversation_lifecycle(test_app, duck):
     mapping, = test_app.session.scalars(select(ConversationThreadModel)).all()
     assert (mapping.guild_id, mapping.entry_channel_id, mapping.user_id) == (1, 10, 3)
     assert mapping.thread_id == result.context.thread_id
+    thread, = [event for event in test_app.messages.events if event["kind"] == "thread"]
+    assert thread["title"] == {
+        "standard-rubber-duck": "student - Standard Rubber Duck",
+        "stats-duck": "student - Stats Duck",
+    }[duck.name]
     texts = [event for event in test_app.messages.events if event["kind"] == "text"]
     assert f"<#{mapping.thread_id}>" in texts[1]["text"]
     marker = next(event for event in texts if event["text"] == STARTED)
@@ -39,6 +44,13 @@ async def test_conversation_lifecycle(test_app, duck):
     assert record["conversation_id_is_thread_message"] is True
     assert record["user_id"] == 3
     assert test_app.feedback.get_length(10) == 0
+
+
+async def test_thread_title_keeps_unmapped_duck_name(test_app, standard_duck, monkeypatch):
+    monkeypatch.setattr(standard_duck, "name", "channel-10")
+    await start_conversation(test_app, standard_duck)
+    thread, = [event for event in test_app.messages.events if event["kind"] == "thread"]
+    assert thread["title"] == "student - channel-10"
 
 
 @pytest.mark.parametrize("has_usage", [True, False])
