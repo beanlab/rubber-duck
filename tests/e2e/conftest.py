@@ -35,8 +35,8 @@ def get_rubber_duck_config_path(pytestconfig) -> Path:
     configured_path = pytestconfig.getoption("--config")
     if not configured_path:
         pytest.skip(
-            "Copy local-testing-configs/discord.example.yaml to an ignored local "
-            "config, fill in your Discord IDs, and pass --config <path>."
+            "Pass --config tests/e2e/config.yaml for the shared Discord test "
+            "environment, or --config <path> for a personal application config."
         )
     path = Path(configured_path)
     if not path.is_file():

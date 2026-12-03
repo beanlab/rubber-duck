@@ -1,36 +1,64 @@
 # Stats Duck tests
 
-This guide describes the Stats pytest suite. Cases use ordinary pytest parameters
-under `tests/ducks/stats_duck/`; there is no separate Stats test framework.
-The live response and isolated delivery cases are implemented. The new
-application-level and numerical tests remain skipped signatures.
+Stats uses ordinary pytest parameters and assertions. Local journeys run real
+routing, Quest, SQLite, production builders, stage transitions, and result
+delivery. The [application/test diagram](../../DOCS.md#how-the-tests-follow-the-app)
+shows the shared path; the [Stats workflow map](workflow-tests.md) connects
+individual production steps to their test functions.
 
-- `test_responses.py` evaluates decisions, canonical orders, generated code,
-  and fixed/model-produced stage handoffs. The handoff tests are diagnostics,
-  not a replacement for production workflow control.
-- `test_workflow.py` preserves the existing live delivery cases and declares
-  future full-application, numerical, clarification, artifact, follow-up, cache,
-  and repair checks.
-- `conftest.py` supplies known dataset metadata, the live provider client, and
-  the production builder with controlled dependencies.
-- `fakes.py` supplies the existing message and sandbox doubles.
-- `assertions.py` contains small Stats-specific checks.
+## Implemented coverage
 
-Append a `pytest.param` row to add an input to an existing behavior. Add a normal
-pytest function when different execution or assertions are needed. There is no
-case registration, YAML action field, or stage dispatcher to update.
+| File | What it checks |
+|---|---|
+| `test_stats_duck_stages.py` | Live decision/order/coder/clarification capabilities; deterministic malformed-output checks and numerical assertion validation |
+| `test_stats_duck_workflow.py` | Mean/median, inventory/description, clarification, text/table/image delivery, follow-ups, caching, one code repair, and provider retries |
+| `test_fixtures.py` | Prompt overrides, invalid paths/stages, and cleanup on setup/body failures |
+| `fixtures.py`, `conftest.py` | Known CSV datasets, production duck construction, optional stage prompt overrides, selected execution dependency |
+| `fakes.py`, `assertions.py` | Scripted SDK responses and Stats-specific outcome checks |
+| `../test_conversation_lifecycle.py` | Thread creation, ownership, restart, closure, feedback queueing, metrics, and errors shared with Standard |
 
-The commands below select live model evaluations and require `OPENAI_API_KEY`.
+Selected workflow cases have `scripted` and `live` provider parameters. Both
+variants use the same assertions. Scripted responses replace the model boundary;
+trusted supplied Python runs in a local subprocess. Live-generated Python uses
+the production container sandbox. A live stage-only case cannot execute code on
+the host. Dataset listing/description needs no code execution.
+
+## Run
 
 ```bash
-poetry run pytest tests/ducks/stats_duck -m prompt_eval -vv -s
-poetry run pytest tests/ducks/stats_duck -k decide-ready-histogram -vv -s
-poetry run pytest tests/ducks/stats_duck -k decision-to-order -vv -s
-poetry run pytest tests/ducks/stats_duck -k full -vv -s
+# Offline local workflows and fixture checks.
+poetry run pytest -q tests/ducks/stats_duck -m 'not prompt_eval'
+
+# Paid live stages/workflows; OPENAI_API_KEY, plus Docker/image for execution.
+poetry run pytest tests/ducks/stats_duck -m prompt_eval --run-live -rs
+
+# Same live test with a candidate application config.
+poetry run pytest tests/ducks/stats_duck -m prompt_eval --run-live --config production-config.yaml
+
+# Repeated candidate runs through the same pytest tests.
+./evaluation/run stats-duck-baseline
 ```
 
-Existing delivery cases run the production Stats workflow directly with a fake
-sandbox. They check code shape and delivery, not numerical correctness, real
-application routing, or real Quest. The new shared application drivers and
-workflow declarations remain signatures only. See
-[the design](../../../evaluation/docs/evaluation-design.md) for the intended coverage.
+For real Discord transport, use `tests/e2e/test_duck_conversations.py` with
+`--config tests/e2e/config.yaml`. That is a separate execution boundary.
+See [configuration and credentials](../../configuration.md) for all YAML readers,
+required variables, includes, and path rules.
+
+## Add cases
+
+Append a `pytest.param` row for another input with the same behavior, or add a
+normal test function for a distinct assertion. Reuse shared application drivers
+and Stats-owned datasets. Expected numbers must come from an independent oracle;
+a canned sandbox output or valid PNG alone does not prove the requested analysis.
+Use the same scenario/assertions for scripted and live variants where applicable.
+
+Stage prompt candidates use `settings.stage_prompt_files` with `decision`,
+`order`, `coder`, or `clarification`. Base instructions use
+`settings.agent.prompt_files`, just as Standard does. The fixture stages candidate
+files during production construction without changing `src/`.
+
+The [conversation-derived plan](../../case-plan.md#stats-prioritize-preserving-the-requested-operation)
+prioritizes filters, conditional proportions, inference, explicit parameters,
+regression follow-ups, and delivered result content beyond current simple cases.
+Plot statistical/visual fidelity and complete crash recovery remain outside the
+implemented checks; see [coverage boundaries](../../DOCS.md#coverage-boundaries).

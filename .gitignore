@@ -2,8 +2,7 @@
 .idea/
 /conversations/
 /local-testing-convos/
-/local-testing-configs/*
-!/local-testing-configs/discord.example.yaml
+/local-testing-configs/
 __pycache__/
 state/
 /logs

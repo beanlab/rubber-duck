@@ -1,37 +1,27 @@
 # Evaluation
 
-This is the single home for evaluation tooling, experiment configurations, and
-related design and research documents. Production code stays under `src/`;
-pytest cases, fixtures, scenarios, assertions, and shared application drivers
-stay under `tests/`. `evaluation/` has no application/workflow test runner; planned
-workflow experiments invoke the tests through pytest.
+This package runs existing pytest cases against named application-config
+candidates and repetitions. Tests own scenarios, model calls, grading, and
+assertions; the runner owns subprocesses, evidence, and comparison reports.
+Standard and Stats use the same implemented pytest execution path.
 
-## Current implementation and planned workflow APIs
-
-The existing Standard response evaluator, repeated experiment runner, reports,
-and token cost calculation are implemented. Discord test drivers live under
-`tests/discord/`, and shared application drivers live under `tests/workflows/`.
-
-The shared application workflow APIs in `tests/workflows/application.py` and
-`tests/workflows/messages.py`, plus the new event, comparison, grading, and
-pytest orchestration functions remain signature-only proposals. Their tests under
-`tests/evaluation/`, `tests/workflows/`, and `tests/ducks/` are explicitly skipped.
-Implemented evaluator and preserved live response/delivery tests remain runnable.
-The proposed local workflow driver is not executable yet.
+See the [test guide](../tests/DOCS.md) for application-flow diagrams and the
+[configuration guide](../tests/configuration.md) for YAML readers and credentials.
 
 ## Layout
 
-- `experiment.py`: the existing experiment CLI and planned pytest orchestration helpers.
-- `config.py` and `configs/`: experiment specifications and validation.
-- `standard_duck/responses.py`: existing Standard response behavior evaluation;
-  adjacent modules provide criteria, provider adaptation, and result contracts.
-- `results.py`: saved experiment artifacts and planned workflow evidence APIs.
-- `reporting/`: Markdown reports, aggregate summaries, and SVG charts.
-- `grading.py`: conversation assessments, their schemas, and planned grading APIs.
-- `pricing.py`: estimated token cost calculation.
-- `docs/`: [documentation index](docs/README.md),
-  [evaluation design](docs/evaluation-design.md), and dated research references.
-  The general [application flow](../docs/application-flow.md) lives under `docs/`.
+- `experiment.py`: CLI and isolated pytest subprocess execution.
+- `config.py` and `configs/`: validated experiment specifications.
+- `pytest_plugin.py`: test-owned live progress and evidence properties.
+- `process.py`: owned subprocess cleanup, also used by Discord E2E.
+- `results.py`: JUnit outcomes, measurements, and structured evidence.
+- `report.py`: prompt overview, case index, and individual assessment pages.
+- `docs/`: [current design/usage](docs/evaluation-design.md) and
+  [dated research background](docs/README.md).
+
+Cases and grading live in `tests/ducks/`. Shared local execution lives in
+`tests/drivers/`; real Discord execution and its assessor/usage helpers live in
+`tests/e2e/`.
 
 ## Run an existing prompt experiment
 
@@ -42,30 +32,28 @@ From the repository root:
 ./evaluation/run evaluation/configs/standard-duck-baseline.yaml
 ```
 
-Each specification selects cases, response/evaluator models, and repetitions.
-Cases and criteria still come from `tests/ducks/standard_duck/configs/`.
-See the [configuration reference](configs/README.md).
-`OPENAI_API_KEY` and `JEV_API_KEY` are required for a live experiment.
+Each specification selects pytest paths/node IDs, candidate application configs,
+and repetitions. The runner passes each candidate as pytest `--config` and enables
+`--run-live`. Standard live response cases require `OPENAI_API_KEY` and
+`JEV_API_KEY`; Stats live cases require `OPENAI_API_KEY`, plus Docker/image when
+executing generated code. Selected E2E cases additionally require Discord
+credentials and test channels. Ordinary pytest still requires `--run-live` for
+`prompt_eval` cases. See the [configuration reference](configs/README.md).
 
-The existing runner calls the response evaluation pipeline directly. The design
-replaces that with execution of the same pytest evaluations used individually;
-that change remains to be implemented.
-
-Reports are written under `evaluation/results/` by default: `report.md`,
-`results.json`, `summary.json`, `experiment.json`, individual `trials/`, and
-SVG `charts/`. Saved runs were preserved during the move. Generated `results/`
-and `runs/`, along with downloaded research PDFs under `docs/papers/`, are
-ignored by Git. The paper source manifest remains versionable. Evaluation
-files are excluded from the production Docker build context.
+Reports go under `evaluation/results/` by default: `report.md` summarizes prompt
+candidates, `cases.md` links to individual conversations/assessments in `evidence/`,
+and `results.json` retains structured outcomes and test-provided properties.
+Each candidate/repetition also retains pytest logs and JUnit evidence. Generated
+results and runs are ignored. Evaluation files are excluded from the production
+image; current deployment does not invoke the runner or pytest.
 
 ## Offline checks
 
 ```bash
-poetry run pytest tests/evaluation
+poetry run pytest tests/test_evaluation_config.py tests/test_evaluation_experiment.py tests/test_evaluation_reporting.py
 ```
 
-Live Discord cases live under `tests/discord/` and use shared process lifecycle
-code under `tests/workflows/`. They use the grading and measurement helpers here.
-They require Discord bot credentials and a compatible application
-configuration. The default configuration selects current production builders;
-the legacy Debugging Practice case is skipped until its builder exists.
+These tests validate the runner, including actual pytest subprocesses, without
+paid model calls. Use the [Standard](../tests/ducks/standard_duck/README.md) and
+[Stats](../tests/ducks/stats_duck/README.md) guides for behavioral tests and the
+[conversation-derived case plan](../tests/case-plan.md) for proposed coverage.

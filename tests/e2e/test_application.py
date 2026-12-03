@@ -1,6 +1,7 @@
 """Offline checks for Discord driving and application-process cleanup."""
 
 import signal
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -16,6 +17,16 @@ def test_discord_requires_an_explicit_config():
     config = SimpleNamespace(getoption=lambda name: None)
     with pytest.raises(pytest.skip.Exception, match="--config"):
         get_rubber_duck_config_path(config)
+
+
+def test_shared_discord_config_resolves_test_channels_and_production_ducks():
+    config = load_configuration(str(Path(__file__).with_name("config.yaml")))
+    channels = [channel for server in config["servers"].values() for channel in server["channels"].values()]
+    assert {channel["duck"] for channel in channels} == {"standard-rubber-duck", "stats-duck", "cs-stats-duck"}
+    assert all(isinstance(channel["channel_id"], int) and channel["timeout"] <= 30 for channel in channels)
+    assert all(config["ducks"][channel["duck"]]["builder"].startswith("src.workflows.") for channel in channels)
+    sandbox, = config["containers"].values()
+    assert sandbox["resources"] == [{"source": "datasets/", "target": "/home/sandbox/datasets/"}]
 
 
 def test_discord_config_uses_a_fresh_database(tmp_path, tmp_path_factory):

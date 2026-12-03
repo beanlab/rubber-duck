@@ -1,19 +1,24 @@
 # Evaluation documentation
 
-Use the documents below for different purposes. The design is a proposal;
-research background does not establish current implementation status.
+Use the documents below for current execution and the separate research
+background. Historical research does not establish implementation status.
 
 ## Current guides
 
-- [Package usage and implementation status](../README.md): existing CLI,
-  configuration, outputs, and which APIs are still signatures.
-- [Evaluation design](evaluation-design.md): intended test/evaluation ownership,
+- [Package usage and implementation status](../README.md): current CLI,
+  configuration, pytest execution, and outputs.
+- [Evaluation design](evaluation-design.md): implemented test/evaluation ownership,
   shared workflow drivers, prompt comparisons, coverage, and measurement rules.
 - [Application flow](../../docs/application-flow.md): current production source
   walkthrough, kept with general application documentation.
 - [Test suites](../../tests/DOCS.md): current layout and execution commands.
+- [Configuration and credentials](../../tests/configuration.md): YAML readers,
+  environment variables, shared E2E settings, and deployment proposal.
+- [Standard tests](../../tests/ducks/standard_duck/README.md): workflow checks and
+  fixed-prefix response evaluation.
 - [Stats tests](../../tests/ducks/stats_duck/README.md): native pytest cases,
-  isolated stage/delivery coverage, and planned numerical/application checks.
+  stages, complete local workflows, numerical/artifact checks, and live variants.
+- [Case plan](../../tests/case-plan.md): proposed tests from processed conversations.
 
 ## Research background
 

@@ -4,7 +4,7 @@ This is a source walkthrough of application startup, message routing, and the
 Standard and Stats conversation workflows. It describes the current code;
 it is not evidence that live Discord behavior or crash recovery has been tested.
 The [test guide](../tests/DOCS.md) maps implemented coverage and known limits.
-Evaluation tooling and its proposed test drivers are described separately in
+Evaluation tooling and its pytest integration are described separately in
 the [evaluation design](../evaluation/docs/evaluation-design.md).
 
 ## Overview

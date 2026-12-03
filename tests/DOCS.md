@@ -4,6 +4,77 @@ Component tests follow the owning application package and module. Duck tests own
 scenarios, fixtures, and behavioral assertions. Shared drivers supply execution
 and observation. E2E tests launch the actual application through Discord.
 
+## How the tests follow the app
+
+Read this alongside [application-flow.md](../docs/application-flow.md). The
+application boxes below are production components; the test entrypoints choose
+how much of that path to exercise.
+
+```mermaid
+flowchart TD
+    Boot["E2E: launch python -m src.main<br/>Load config, services, ducks, and SQL Quest manager"]
+    Learner["TesterBot: scenario-guided student<br/>Real Discord messages"]
+    Gateway["Production DiscordBot<br/>Filter and convert incoming messages"]
+    Local["Local workflow tests<br/>test_app + production duck builder<br/>MemoryMessages + temporary SQLite"]
+    Route{"RubberDuckApp.route_message<br/>Message location?"}
+    Command["Admin command workflow<br/>Component tests"]
+    Open["DuckOrchestrator<br/>Find/create thread; cancel prior conversation<br/>Register alias; send start marker and greeting"]
+    Owner{"Saved thread, correct owner,<br/>and active alias?"}
+    Ignore[Ignore]
+    Queue[Quest messages queue]
+    Wait[Wait for thread message]
+    Duck["Standard or Stats turn<br/>Expanded below"]
+    Close["Inactivity: close alias and send ended marker"]
+    Feedback[Queue completed conversation]
+    Review["Reviewer starts review workflow<br/>Rating/comment to SQL feedback"]
+
+    Boot --> Gateway
+    Learner --> Gateway --> Route
+    Local --> Route
+    Route -->|admin| Command
+    Route -->|entry channel| Open --> Wait
+    Route -->|thread| Owner
+    Owner -->|no| Ignore
+    Owner -->|yes| Queue --> Wait
+    Wait -->|message| Duck --> Wait
+    Wait -->|timeout| Close
+    Close -->|configured review target| Feedback
+    Feedback -.-> Review
+```
+
+```mermaid
+flowchart TD
+    Turn[User turn + conversation history]
+    Turn --> Standard["Standard: configured tutor agent"]
+    Turn --> Decision["Stats: decision agent"]
+    Decision -->|information missing| Clarify["Clarification agent<br/>Send question; preserve history"]
+    Decision -->|actionable| Order[Canonical order agent]
+    Order --> Cache{Cached order?}
+    Cache -->|yes| Deliver[Deliver text, CSV table, or image]
+    Cache -->|no| Kind{Dataset request?}
+    Kind -->|yes| Metadata[Read inventory/description]
+    Kind -->|no| Code["Coder → Python execution<br/>Repair once on failure or missing artifacts"]
+    Metadata --> Deliver
+    Code --> Deliver
+    Standard --> Reply[Send nonempty reply]
+    Reply --> Record["Update history and SQL messages/usage"]
+    Clarify --> Record
+    Deliver --> Record
+```
+
+Local workflow tests retain the real router, orchestrator, Quest, duck logic,
+provider-processing loop, and SQL. They replace Discord delivery with captured
+messages and normally script only the provider boundary. Live variants use the
+same assertions with real model calls. Stage tests enter at an individual Stats
+stage; Standard response evaluations enter at the production agent with a fixed
+conversation prefix. Neither includes routing or Discord.
+
+The [Stats workflow map](ducks/stats_duck/workflow-tests.md) annotates individual
+production steps with their test functions. Shared lifecycle checks run for both
+ducks. E2E adds process startup, the gateway, real threads, attachments, and an
+AI conversation assessor. Offline checks beside E2E helpers test that machinery
+without contacting Discord.
+
 ## Layout
 
 | Location | Responsibility |
@@ -33,6 +104,13 @@ code. Test inputs belong to their duck. Root conftest registers the application
 fixture plugin; pytest constructs its SQL, messages, and provider only when a test
 requests them. Fixtures do not replace installed modules. Offline collection
 disables EC2 credential discovery for the S3 adapter.
+
+## Configuration
+
+See [configuration and credentials](configuration.md) for every YAML reader,
+path rules, credential names, the restored shared E2E config, and the proposed
+deployment setup. See the [conversation-derived case plan](case-plan.md) for
+Stats and Standard coverage to add.
 
 ## Offline checks
 
@@ -87,15 +165,18 @@ Its configuration, generation, grading, and console helpers live alongside the
 Standard tests; their component tests live there too.
 
 ```bash
-poetry run pytest tests/ducks/stats_duck -m prompt_eval --run-live --config local-testing-configs/local_stats_config.yaml
+poetry run pytest tests/ducks/stats_duck -m prompt_eval --run-live --config production-config.yaml
 ```
 
 ## Adding cases
 
 - Standard response quality: add an entry to `ducks/standard_duck/configs/cases.yaml`,
   with a student/tutor prefix, a reference answer, and named pass conditions.
+  The [Standard guide](ducks/standard_duck/README.md) distinguishes response
+  evaluations from complete workflow journeys.
 - Stats: add a pytest parameter row for another input/result, or a test function
   for a distinct behavior. Use the existing fixtures and direct Python assertions.
+  See the [Stats guide](ducks/stats_duck/README.md).
 - Discord: `e2e/test_duck_conversations.py::test_duck_conversation` contains the
   supported configurations as parameter rows. Scenarios and assessor criteria are
   ordinary Markdown; there is no assessor-block parser or progress-grader mode.
@@ -140,17 +221,18 @@ arrays, including ordered evaluation entries with `label` and `value` fields.
 ## E2E conversations
 
 ```bash
-cp local-testing-configs/discord.example.yaml local-testing-configs/discord.yaml
-# Fill in your Discord IDs before running:
-poetry run pytest -s tests/e2e/test_duck_conversations.py --config local-testing-configs/discord.yaml
+poetry run pytest -s tests/e2e/test_duck_conversations.py --config tests/e2e/config.yaml
 ```
 
 Set `DISCORD_TOKEN`, `ACTOR_TOKEN`, and `OPENAI_API_KEY` in your environment or
 `.env`. Stats requires the sandbox image and a Docker-compatible runtime. For
 rootless Podman, `DOCKER_HOST` can be `unix://${XDG_RUNTIME_DIR}/podman/podman.sock`.
 The actor bot's user ID belongs in `bot-friends`. Each configured duck needs its
-own entry channel. Remove unused duck/channel entries from your personal config.
-Only the example is tracked; personal configs remain ignored.
+own entry channel. The shared config contains the historical test environment's
+IDs/settings. Personal overrides remain ignored; see the
+[configuration guide](configuration.md#restored-shared-discord-environment).
+API tokens belong in the environment or `.env`, separate from application YAML.
+E2E does not require `--run-live`; explicit config and credentials enable it.
 
 Each session resolves the chosen config into a temporary directory and uses a
 fresh SQLite database. The application log is saved beside it. Usage is correlated
@@ -160,7 +242,7 @@ and removes its own containers on exit; concurrent runs need distinct names.
 Select one configured case with a quoted pytest node ID, for example:
 
 ```bash
-poetry run pytest 'tests/e2e/test_duck_conversations.py::test_duck_conversation[stats-duck]' --config local-testing-configs/discord.yaml
+poetry run pytest 'tests/e2e/test_duck_conversations.py::test_duck_conversation[stats-duck]' --config tests/e2e/config.yaml
 ```
 
 Stats conversations request a PNG after their dataset/table/analysis turns. The

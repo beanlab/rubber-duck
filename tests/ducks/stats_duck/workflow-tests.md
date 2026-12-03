@@ -3,7 +3,7 @@
 Read this in the same order as the [application flow](../../../docs/application-flow.md):
 startup, routing, conversation lifecycle, then the Stats turn loop. Each diagram
 follows production execution. **The Test line inside a node names the test that
-will verify that step.** Test annotations are not extra application calls.
+verifies that step.** Test annotations are not extra application calls.
 
 The shared local drivers and Stats tests shown here are implemented. Workflow
 cases use scripted responses by default and offer live-provider variants. The
@@ -240,8 +240,8 @@ transitions.
 
 | Test-side connection | Where it joins the app flow |
 |---|---|
-| `tests/conftest.py::provider_client` | Supplies `ScriptedClient` by default or a live SDK client for explicitly enabled live parameters. No fallback from exhausted scripts to the network. |
-| `tests/conftest.py::test_app` → `open_environment(config, directory, client=...)` | Constructs disposable SQLite, real Quest, router/orchestrator, SQL metrics, feedback queue, and captured messages; owns cleanup and restores signal handlers. Configuration is copied and its SQL path points at the disposable database. |
+| `tests/drivers/fixtures.py::provider_client` | Supplies `ScriptedClient` by default or a live SDK client for explicitly enabled live parameters. No fallback from exhausted scripts to the network. |
+| `tests/drivers/fixtures.py::test_app` → `open_environment(config, directory, client=...)` | Constructs disposable SQLite, real Quest, router/orchestrator, SQL metrics, feedback queue, and captured messages; owns cleanup and restores signal handlers. Configuration is copied and its SQL path points at the disposable database. |
 | `tests/ducks/stats_duck/fixtures.py::stats_duck` → `build_stats_duck(app)` → shared `build_duck(app, name)` → production `stats_duck_workflow.build` | Exported by the common duck conftest for shared lifecycle tests. Owns the two known CSV datasets and metadata, selects the execution dependency, then constructs the production duck. Cereal calories `[100,120,200]` give mean `140` and median `120`; restaurant data provide a distractor dataset. |
 | `tests/ducks/stats_duck/conftest.py::sandbox`, `mean_order`, `mean_code` | Expose the selected execution dependency and ordinary reusable case inputs. Dataset setup is not duplicated in the shared builder. |
 | Workflow test → `run_conversation(app, duck, turns)` → `start_conversation` / `send_turn` | Starts at diagram 1's local entry and sends every input through `RubberDuckApp.route_message`. Lifecycle tests use the smaller helpers to test restart and closure directly. |
@@ -307,9 +307,10 @@ language.
 - Admin commands, reviewer rating/comment sessions, process recovery/replay,
   exhaustive Discord filtering, and plot statistical correctness beyond the
   declared artifact checks are outside the implemented Stats journeys.
-- Standard-specific prompt/workflow checks and the new experiment
-  orchestration remain unfinished; the common lifecycle checks do run for
-  both production ducks.
+- Standard-specific prompt/workflow checks and pytest-based experiment
+  orchestration are implemented. See the [Standard guide](../standard_duck/README.md)
+  and [evaluation guide](../../../evaluation/README.md). Broader capability cases
+  remain proposed in the [conversation-derived plan](../../case-plan.md).
 
 `shared.test_conversation_records` verifies the SDK's cached-token counts reach
 SQL records for both production ducks. The test fixture registers container

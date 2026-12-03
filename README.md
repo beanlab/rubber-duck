@@ -87,7 +87,10 @@ See [AWS production deployment](docs/deployment.md) for bootstrap, operation, ro
 - [Deployment Guide](docs/deployment.md)
 - [Application Flow](docs/application-flow.md)
 - [Tests](tests/DOCS.md)
+- [Test Configuration and Credentials](tests/configuration.md)
+- [Standard Test Guide](tests/ducks/standard_duck/README.md)
 - [Stats Test Guide](tests/ducks/stats_duck/README.md)
+- [Conversation-Derived Test Plan](tests/case-plan.md)
 - [Evaluation Tooling and Experiments](evaluation/README.md)
 - [Evaluation Documentation](evaluation/docs/README.md)
 - Archived legacy docs: `docs/old/`
