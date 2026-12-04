@@ -21,13 +21,15 @@ pytestmark = pytest.mark.anyio
 @pytest.mark.docker
 async def test_analysis_workflow(
     test_app, stats_duck, sandbox, model_responses, mean_order, mean_code, operation, expected_value, record_property,
+    review_generated_code,
 ):
     record_property("evaluation.Scenario", f"Calculate {operation} calories from the known cereal dataset")
     record_property("evaluation.Expected", expected_value)
     order = {**mean_order, "analysis": operation}
     code = mean_code.replace(".mean()", f".{operation}()")
     model_responses.extend(analysis_responses(order, code))
-    result = await run_conversation(test_app, stats_duck, [f"Calculate the {operation} calories in the cereal dataset."])
+    question = f"Calculate the {operation} calories in the cereal dataset."
+    result = await run_conversation(test_app, stats_duck, [question])
     observed = read_scalar(result.deliveries)
     record_property("evaluation.Observed", observed)
     assert observed == pytest.approx(expected_value)
@@ -40,6 +42,7 @@ async def test_analysis_workflow(
     assert calls[1]["request"]["instructions"] == stats_duck._order_agent.prompt
     assert all(call["request"]["instructions"] == stats_duck._coder_agent.prompt for call in calls[2:])
     assert operation in calls[2]["request"]["input"][0]["content"]
+    await review_generated_code(question, sandbox.executions[-1]["code"])
 
 
 @pytest.mark.parametrize("provider_client", PROVIDERS, indirect=True)
@@ -69,7 +72,9 @@ async def test_unavailable_dataset(test_app, stats_duck, sandbox, model_response
 
 @pytest.mark.parametrize("provider_client", PROVIDERS, indirect=True)
 @pytest.mark.docker
-async def test_clarification_workflow(test_app, stats_duck, sandbox, model_responses, mean_order, mean_code):
+async def test_clarification_workflow(
+    test_app, stats_duck, sandbox, model_responses, mean_order, mean_code, review_generated_code,
+):
     model_responses.extend([
         response(decision(missing="dataset and variable")),
         response("Which dataset and variable should I use?"),
@@ -87,6 +92,9 @@ async def test_clarification_workflow(test_app, stats_duck, sandbox, model_respo
     assert "dataset" in str(second_decision[1]).lower()
     assert second_decision[-1]["content"] == "Use the cereal dataset and the calories variable."
     assert len(test_app.session.scalars(select(UsageModel)).all()) == len(result.successful_calls)
+    await review_generated_code(
+        "Calculate the mean calories in the cereal dataset.", sandbox.executions[-1]["code"],
+    )
 
 
 async def test_empty_clarification(test_app, stats_duck, model_responses):
@@ -104,7 +112,7 @@ async def test_empty_clarification(test_app, stats_duck, model_responses):
 @pytest.mark.parametrize("provider_client", PROVIDERS, indirect=True)
 @pytest.mark.parametrize("kind", ["table", "image"])
 @pytest.mark.docker
-async def test_artifact_workflow(test_app, stats_duck, sandbox, model_responses, mean_order, kind):
+async def test_artifact_workflow(test_app, stats_duck, sandbox, model_responses, mean_order, kind, review_generated_code):
     path = sandbox.get_dataset_inventory()[0]["path"]
     if kind == "table":
         order = {**mean_order, "analysis": "head", "args": {"n": 3}}
@@ -135,6 +143,7 @@ async def test_artifact_workflow(test_app, stats_duck, sandbox, model_responses,
     assert not any(event.get("text") in {"result.csv", "result.png"} for event in result.deliveries)
     rows = test_app.session.scalars(select(MessagesModel).where(MessagesModel.conversation_id == result.context.conversation_id)).all()
     assert expected_record in [json.loads(row.output) for row in rows if row.type == "assistant"]
+    await review_generated_code(question, sandbox.executions[-1]["code"])
 
 
 async def test_multiple_artifacts(test_app, stats_duck, model_responses, mean_order):

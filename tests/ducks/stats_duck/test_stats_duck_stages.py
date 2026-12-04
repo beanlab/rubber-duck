@@ -56,23 +56,27 @@ async def test_order(test_app, stats_duck, context, description, expected_order)
 
 @pytest.mark.prompt_eval
 @pytest.mark.parametrize("provider_client", ["live"], indirect=True)
-async def test_generated_code(test_app, stats_duck, context, mean_order):
+async def test_generated_code(test_app, stats_duck, context, mean_order, review_generated_code):
     code = await run_in_workflow(stats_duck._generate_code, context, mean_order, sql_session=test_app.session)
     ast.parse(code)
     for term in ["cereal.csv", "calories", "mean", "print"]:
         assert term in code.casefold()
     assert "```" not in code
     assert not test_app.containers["stats-python-sandbox"].executions
+    await review_generated_code("Calculate the mean calories in the cereal dataset.", code)
 
 
 @pytest.mark.prompt_eval
 @pytest.mark.parametrize("provider_client", ["live"], indirect=True)
 @pytest.mark.docker
-async def test_coder(test_app, stats_duck, sandbox, context, mean_order):
+async def test_coder(test_app, stats_duck, sandbox, context, mean_order, review_generated_code):
     artifacts = await run_in_workflow(stats_duck._handle_code_execution_order, context, mean_order, sql_session=test_app.session)
     deliveries = [{"kind": artifact["type"], "text": artifact["content"]} for artifact in artifacts]
     assert read_scalar(deliveries) == pytest.approx(140)
     assert 1 <= len(sandbox.executions) <= 2
+    await review_generated_code(
+        "Calculate the mean calories in the cereal dataset.", sandbox.executions[-1]["code"],
+    )
 
 
 @pytest.mark.prompt_eval
@@ -108,3 +112,23 @@ async def test_invalid_stage_output(test_app, stats_duck, model_responses, conte
     model_responses.append(response(invalid_result))
     with pytest.raises(expected_error):
         await run_in_workflow(getattr(stats_duck, operation), context, *args, sql_session=test_app.session)
+
+
+@pytest.mark.parametrize("status", ["pass", "fail", None])
+async def test_code_review_requires_passing_verdict(status):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+    from .conftest import CodeReview, review_generated_code
+
+    verdict = CodeReview(rationale="Review explanation", status=status) if status else None
+    client = SimpleNamespace(responses=SimpleNamespace(
+        parse=AsyncMock(return_value=SimpleNamespace(output_parsed=verdict)),
+    ))
+    sandbox = Mock()
+    sandbox.get_dataset_inventory.return_value = []
+    review = review_generated_code.__wrapped__(client, sandbox, Mock())
+    if status == "pass":
+        await review("Calculate mean calories.", "candidate code")
+    else:
+        with pytest.raises(AssertionError, match="LLM code review"):
+            await review("Calculate mean calories.", "candidate code")

@@ -18,10 +18,15 @@ individual production steps to their test functions.
 | `../test_conversation_lifecycle.py` | Thread creation, ownership, restart, closure, feedback queueing, metrics, and errors shared with Standard |
 
 Selected workflow cases have `scripted` and `live` provider parameters. Both
-variants use the same assertions. Scripted responses replace the model boundary;
+variants share outcome assertions. Scripted responses replace the model boundary;
 trusted supplied Python runs in a local subprocess. Live-generated Python uses
 the production container sandbox. A live stage-only case cannot execute code on
 the host. Dataset listing/description needs no code execution.
+
+Live tests that generate Python also require a `gpt-5.6-luna` review of the
+actual code (after any repair) against the request and dataset metadata. This
+adds one paid call per otherwise-passing live case; scripted cases stay offline.
+The verdict and reason are recorded alongside the existing outcome assertions.
 
 ## Run
 
