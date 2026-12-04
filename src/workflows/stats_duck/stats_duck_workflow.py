@@ -5,15 +5,16 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal, TypedDict, Mapping
 
+from openai import BadRequestError
 from openai.types.responses import EasyInputMessage
 from pydantic import BaseModel, ConfigDict, JsonValue, RootModel
 from quest import step
 
 from ...duck_protocols import DuckContext, DuckConversation, MessageHandler, MetricsHandler
-from ...gen_ai.ai_responses import AIResponse, Agent, ResponsesAPI
+from ...gen_ai.ai_responses import AIResponse, Agent, GenAIException, ResponsesAPI
 from ...utils.config_types import HistoryType
 from ...utils.logger import duck_logger
-from ...utils.message_utils import wait_for_message
+from ...utils.message_utils import prepare_message, wait_for_message
 from ...utils.python_exec_container import PythonExecContainer
 
 if TYPE_CHECKING:
@@ -230,6 +231,7 @@ class StatsDuckWorkflow:
         self._sandbox = sandbox
         self._message_handler = message_handler
         self._wait_message = step(wait_message)
+        self._prepare_message = step(prepare_message)
         self._record_message = step(record_message)
         self._record_usage = step(record_usage)
         self._record_stats_cache_event = step(record_stats_cache_event)
@@ -573,13 +575,18 @@ class StatsDuckWorkflow:
             if message is None:
                 return history
 
-            user_message = message["content"]
+            try:
+                async with self._message_handler.typing(context.thread_id):
+                    user_message = await self._prepare_message(message, history)
+            except ValueError as error:
+                await self._message_handler.send_text(context.thread_id, str(error))
+                continue
             await self._record_message(
                 context.guild_id,
                 context.conversation_id,
                 context.author_id,
                 "message",
-                json.dumps(user_message),
+                json.dumps(message if message.get("files") else user_message),
             )
             history.append(EasyInputMessage(
                 role="user",
@@ -588,7 +595,15 @@ class StatsDuckWorkflow:
             ).model_dump())
 
             async with self._message_handler.typing(context.thread_id):
-                decision = await self._decide(context, history)
+                try:
+                    decision = await self._decide(context, history)
+                except GenAIException as error:
+                    if not message.get("files") or not isinstance(error.exception, BadRequestError):
+                        raise
+                    history.pop()
+                    await self._message_handler.send_text(context.thread_id,
+                        "I couldn't process that upload. Please try another format or paste its relevant contents.")
+                    continue
 
                 if decision["analysis_requested"]:
                     order = await self._order_from_menu(
