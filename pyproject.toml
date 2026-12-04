@@ -43,7 +43,6 @@ pytest = "^8.3"
 [tool.pytest.ini_options]
 markers = [
     "prompt_eval: live, paid prompt-response evaluation",
-    "docker: production sandbox required when the provider is live",
 ]
 filterwarnings = [
     "ignore:'audioop' is deprecated and slated for removal in Python 3\\.13:DeprecationWarning:discord\\.player",

@@ -13,7 +13,6 @@ from ...utils.message_utils import wait_for_message
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-    from ...metrics.feedback_manager import FeedbackManager
     from ...utils.python_exec_container import PythonExecContainer
 
 
@@ -40,7 +39,6 @@ def build(
         containers: dict[str, "PythonExecContainer"],
         sql_session: "Session",
         tool_configs: dict,
-        feedback_manager: "FeedbackManager | None" = None,
 ) -> DuckConversation:
     return StandardDuckWorkflow(
         name=name,
@@ -83,7 +81,7 @@ class StandardDuckWorkflow:
             if output_type == "message":
                 await self._record_message(
                     context.guild_id,
-                    context.conversation_id,
+                    context.thread_id,
                     context.author_id,
                     "assistant",
                     json.dumps(output.get("content")),
@@ -91,7 +89,7 @@ class StandardDuckWorkflow:
             elif output_type == "function_call_output":
                 await self._record_message(
                     context.guild_id,
-                    context.conversation_id,
+                    context.thread_id,
                     context.author_id,
                     "function_call_output",
                     str(output),
@@ -133,7 +131,7 @@ class StandardDuckWorkflow:
             user_message = message["content"]
             await self._record_message(
                 context.guild_id,
-                context.conversation_id,
+                context.thread_id,
                 context.author_id,
                 "message",
                 json.dumps(user_message),
@@ -160,7 +158,7 @@ class StandardDuckWorkflow:
                 await self._record_usage(
                     context.guild_id,
                     context.parent_channel_id,
-                    context.conversation_id,
+                    context.thread_id,
                     context.author_id,
                     response["usage"]["model"],
                     response["usage"]["input_tokens"],

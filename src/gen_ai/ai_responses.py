@@ -245,7 +245,7 @@ class ResponsesAPI:
 
         usage = None
         if response.usage:
-            input_token_details = getattr(response.usage, "input_tokens_details", None)
+            input_token_details = getattr(response.usage, "input_token_details", None)
             output_token_details = getattr(response.usage, "output_tokens_details", None)
             usage = Usage(
                 model=model,

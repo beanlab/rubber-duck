@@ -1,6 +1,0 @@
-name: image-flip-two-repetitions
-tests:
-  - tests/ducks/standard_duck/test_standard_duck_responses.py::test_prompt_response[image-flip-clarification]
-candidates:
-  baseline: production-config.yaml
-repetitions: 2

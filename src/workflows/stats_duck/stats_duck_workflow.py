@@ -1,9 +1,10 @@
 import csv
 import io
 import json
+import time
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal, TypedDict, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Literal, TypedDict, Mapping
 
 from openai.types.responses import EasyInputMessage
 from pydantic import BaseModel, ConfigDict, JsonValue, RootModel
@@ -18,8 +19,6 @@ from ...utils.python_exec_container import PythonExecContainer
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
-
-    from ...metrics.feedback_manager import FeedbackManager
 
 PROMPT_DIRECTORY = Path(__file__).parents[2] / "prompts" / "stats-duck"
 INTRODUCTION = (
@@ -217,7 +216,6 @@ class StatsDuckWorkflow:
             message_handler: MessageHandler,
             record_usage: Callable,
             record_message: Callable,
-            record_stats_cache_event: Callable[[int, str, bool], Awaitable[None]],
             wait_message: Callable = wait_for_message,
     ):
         self.name = name
@@ -232,7 +230,6 @@ class StatsDuckWorkflow:
         self._wait_message = step(wait_message)
         self._record_message = step(record_message)
         self._record_usage = step(record_usage)
-        self._record_stats_cache_event = step(record_stats_cache_event)
         self._cache: dict[tuple, list[SendableArtifact]] = {}
 
     async def _record_response(self, context: DuckContext, outputs: list[HistoryType]):
@@ -241,7 +238,7 @@ class StatsDuckWorkflow:
             if output_type == "message":
                 await self._record_message(
                     context.guild_id,
-                    context.conversation_id,
+                    context.thread_id,
                     context.author_id,
                     "assistant",
                     json.dumps(output.get("content")),
@@ -249,7 +246,7 @@ class StatsDuckWorkflow:
             elif output_type == "function_call_output":
                 await self._record_message(
                     context.guild_id,
-                    context.conversation_id,
+                    context.thread_id,
                     context.author_id,
                     "function_call_output",
                     str(output),
@@ -262,7 +259,7 @@ class StatsDuckWorkflow:
         await self._record_usage(
             context.guild_id,
             context.parent_channel_id,
-            context.conversation_id,
+            context.thread_id,
             context.author_id,
             usage["model"],
             usage["input_tokens"],
@@ -471,13 +468,15 @@ class StatsDuckWorkflow:
             analysis_order: StatsOrder,
             key: tuple,
     ) -> list[SendableArtifact]:
+        started_at = time.perf_counter()
         was_cached = key in self._cache
-        await self._record_stats_cache_event(
-            context.conversation_id,
-            json.dumps(key, separators=(",", ":")),
-            was_cached,
+        results = await self._fulfill_order(context, analysis_order, key)
+        elapsed_ms = (time.perf_counter() - started_at) * 1000
+        event = "HIT" if was_cached else "MISS"
+        duck_logger.info(
+            f"Stats cache {event} key={key} total_ms={elapsed_ms:.1f}"
         )
-        return await self._fulfill_order(context, analysis_order, key)
+        return results
 
     async def _send_results(
             self,
@@ -487,7 +486,7 @@ class StatsDuckWorkflow:
         async def record_artifact(artifact):
             await self._record_message(
                 context.guild_id,
-                context.conversation_id,
+                context.thread_id,
                 context.author_id,
                 "assistant",
                 json.dumps(artifact),
@@ -576,7 +575,7 @@ class StatsDuckWorkflow:
             user_message = message["content"]
             await self._record_message(
                 context.guild_id,
-                context.conversation_id,
+                context.thread_id,
                 context.author_id,
                 "message",
                 json.dumps(user_message),
@@ -596,7 +595,7 @@ class StatsDuckWorkflow:
                         decision.get("analysis_description", ""),
                     )
                     key = as_stable_key(order)
-                    results = await self._fulfill_order_with_cache_logging(
+                    results = await self._fulfill_order(
                         context,
                         order,
                         key,
@@ -636,7 +635,6 @@ def build(
         containers: dict[str, PythonExecContainer],
         sql_session: "Session",
         tool_configs: dict,
-        feedback_manager: "FeedbackManager | None" = None,
 ) -> DuckConversation:
     try:
         sandbox = containers["stats-python-sandbox"]
@@ -669,5 +667,4 @@ def build(
         message_handler=message_handler,
         record_message=metrics_handler.record_message,
         record_usage=metrics_handler.record_usage,
-        record_stats_cache_event=metrics_handler.record_stats_cache_event,
     )
