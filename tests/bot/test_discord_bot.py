@@ -1,13 +1,19 @@
 """Production Discord filtering and delivery, with only the network mocked."""
 
+import asyncio
 import csv
 import io
+import logging
+from queue import Queue
+import sqlite3
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from src.bot.discord_bot import DiscordBot
+from src.utils.logger import DiscordQueueHandler, format_error_message, log_queue_watcher
 
 pytestmark = pytest.mark.anyio
 
@@ -97,3 +103,49 @@ async def test_images_are_sent_as_real_discord_files(bot, monkeypatch):
         assert file.filename == "plot.png" and file.fp.read() == b"image bytes"
     finally:
         file.close()
+
+
+async def test_admin_error_summary_and_traceback_attachment(bot, monkeypatch):
+    try:
+        raise RuntimeError("database write failed") from sqlite3.OperationalError(
+            "table messages has no column named conversation_id"
+        )
+    except RuntimeError:
+        record = logging.LogRecord(
+            "duck", logging.ERROR, "/app/src/storage/sql_metrics.py", 98,
+            "Failed to record %s metrics", ("message",), sys.exc_info(),
+        )
+    record.thread_id, record.task = 123, "duck-123-456.main"
+    queue = Queue()
+    DiscordQueueHandler(queue).handle(record)
+    prepared = queue.get_nowait()
+    assert prepared is not record and prepared.exc_info == record.exc_info
+    monkeypatch.setattr(asyncio.get_running_loop(), "run_in_executor", AsyncMock(
+        side_effect=[prepared, asyncio.CancelledError()],
+    ))
+    channel = SimpleNamespace(send=AsyncMock(return_value=SimpleNamespace(id=12)))
+    monkeypatch.setattr(bot, "get_channel", Mock(return_value=channel))
+    with pytest.raises(asyncio.CancelledError):
+        await log_queue_watcher(bot.send_text, 99, queue)
+
+    summary = channel.send.await_args_list[0].args[0]
+    assert summary.startswith("**ERROR:** Failed to record message metrics")
+    assert "sqlite3.OperationalError: table messages has no column named conversation_id" in summary
+    assert "sql_metrics.py:98" in summary and "`123`" in summary
+    assert "Traceback" not in summary and "<#" not in summary
+    file, = channel.send.await_args_list[1].kwargs["files"]
+    try:
+        content = file.fp.read()
+        assert file.filename == "traceback.txt"
+        assert b"Traceback" in content and b"database write failed" in content
+        assert b"no column named conversation_id" in content
+    finally:
+        file.close()
+
+
+async def test_admin_warning_without_thread_stays_short():
+    record = logging.LogRecord("quest", logging.WARNING, "/app/test.py", 10, "%s", ("x" * 5000,), None)
+    summary = format_error_message(record)
+    assert summary.startswith("**WARNING:** " + "x" * 500)
+    assert "Thread" not in summary and "Cause" not in summary
+    assert len(summary) < 2000
