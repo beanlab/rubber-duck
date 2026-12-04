@@ -1,0 +1,5 @@
+name: stats-duck-baseline
+tests:
+  - tests/ducks/stats_duck/test_stats_duck_workflow.py::test_analysis_workflow[mean-140-live]
+candidates:
+  baseline: production-config.yaml

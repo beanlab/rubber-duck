@@ -7,6 +7,11 @@ CHANNEL_ID = int
 DUCK_WEIGHT = float
 DUCK_NAME = str
 
+DUCK_DISPLAY_NAMES = {
+    "standard-rubber-duck": "Standard Rubber Duck",
+    "stats-duck": "Stats Duck",
+}
+
 
 class FileData(TypedDict):
     filename: str
@@ -20,11 +25,6 @@ class AgentMessage(TypedDict):
 
 
 HistoryType = ResponseInputItemParam
-
-
-class FeedbackNotifierSettings(TypedDict):
-    feedback_check_hour: int
-    feedback_check_minute: int
 
 
 class FeedbackConfig(TypedDict):
@@ -203,7 +203,6 @@ class Config(TypedDict):
     agents_as_tools: NotRequired[dict[str, AgentAsToolSettings]]
     admin_settings: AdminSettings
     ai_completion_retry_protocol: RetryProtocol
-    feedback_notifier_settings: NotRequired[FeedbackNotifierSettings]
     reporter_settings: ReporterConfig
     sender_email: NotRequired[str]
     bot_friends: NotRequired[list[int]]
