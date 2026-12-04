@@ -7,6 +7,7 @@ if TYPE_CHECKING:
 
     from .commands.command import Command
     from .gen_ai.ai_responses import ResponsesAPI
+    from .metrics.feedback_manager import FeedbackManager
     from .utils.python_exec_container import PythonExecContainer
 
 
@@ -31,7 +32,7 @@ class MetricsHandler(Protocol):
     async def record_message(
             self,
             guild_id: int,
-            thread_id: int,
+            conversation_id: int,
             user_id: int,
             type_: str,
             output: dict,
@@ -41,7 +42,7 @@ class MetricsHandler(Protocol):
             self,
             guild_id,
             parent_channel_id,
-            thread_id,
+            conversation_id,
             user_id,
             engine,
             input_tokens,
@@ -50,12 +51,19 @@ class MetricsHandler(Protocol):
             reasoning_tokens=None,
     ): ...
 
+    async def record_stats_cache_event(
+            self,
+            conversation_id: int,
+            cache_key: str,
+            hit: bool,
+    ) -> None: ...
+
     async def record_feedback(
             self,
             workflow_type: str,
             guild_id: int,
             parent_channel_id: int,
-            thread_id: int,
+            conversation_id: int,
             user_id: int,
             reviewer_id: int,
             feedback_score: int,
@@ -70,7 +78,7 @@ class DuckContext:
     author_id: int
     author_mention: str
     content: str
-    message_id: int
+    conversation_id: int
     thread_id: int
     timeout: int
 
@@ -99,4 +107,5 @@ class DuckBuilder(Protocol):
             containers: dict[str, "PythonExecContainer"],
             sql_session: "Session",
             tool_configs: dict,
+            feedback_manager: "FeedbackManager | None" = None,
     ) -> DuckConversation: ...

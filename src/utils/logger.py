@@ -1,6 +1,7 @@
 import asyncio
+import copy
 import logging
-import re
+import traceback
 from contextvars import ContextVar
 from logging.handlers import TimedRotatingFileHandler, QueueHandler
 from queue import Queue
@@ -54,16 +55,20 @@ def add_file_handler(file_path: str):
     quest_logger.addHandler(file_handler)
 
 
-# Function to start reporting error logs to Discord
+class DiscordQueueHandler(QueueHandler):
+    def prepare(self, record):
+        # The standard handler discards exception details after formatting.
+        return copy.copy(record)
+
+
 def filter_logs(send_message, config: AdminSettings):
     """Filter logs to send them to Discord."""
     log_queue = Queue()
     level_name = config.get('log_level', 'WARN').upper()
     log_level = getattr(logging, level_name)
 
-    q_handler = QueueHandler(log_queue)
+    q_handler = DiscordQueueHandler(log_queue)
     q_handler.setLevel(log_level)
-    q_handler.setFormatter(formatter)
 
     duck_logger.addHandler(q_handler)
     quest_logger.addHandler(q_handler)
@@ -71,72 +76,17 @@ def filter_logs(send_message, config: AdminSettings):
     asyncio.create_task(log_queue_watcher(send_message, config['admin_channel_id'], log_queue))
 
 
-ERROR_RE = re.compile(
-    r"""
-    ^(?:\[ERROR\]\s+)?
-    \S+\s+\S+
-    \s+(?:ERRO|WARN)\s+
-    <\#(?P<thread_id>\d+|-)>\s+
-    (?P<prefix>[\w\-]+)\s*-\s*
-    (?P<extra>[\w\-]+)\s*-\s*
-    (?P<channel_id>\d+)-(?P<message_id>\d+)\.[^\s]+\s*-\s*
-    (?P<error_msg>[^\n]*)
-    (?:\n(?P<tracebacks>Traceback[\s\S]*))?
-    $
-    """,
-    re.VERBOSE | re.DOTALL
-)
-
-CHAIN_MARKER = "\nDuring handling of the above exception, another exception occurred:\n"
-
-
-def split_chained_tracebacks(tracebacks: str) -> list[str]:
-    """
-    Split a traceback blob into individual chained traceback blocks.
-    """
-    return tracebacks.strip().split(CHAIN_MARKER)
-
-
-def format_error_message(raw: str) -> str:
-    """
-    Parse and format an error message for Discord readability.
-    """
-    m = ERROR_RE.match(raw)
-    if not m:
-        duck_logger.debug(f"unrecognized error message format: {raw}")
-        return raw
-
-    try:
-        thread_id = m.group("thread_id")
-        error_msg = m.group("error_msg")
-        tracebacks = m.group("tracebacks")
-    except IndexError:
-        duck_logger.debug(f"failed to parse groups: {m.groups()}")
-        return raw
-
-    parts: list[str] = [
-        f"## Error in thread: <#{thread_id}>",
-        "",
-        "**" + error_msg + "**",
-        ""
-    ]
-
-    if not tracebacks:
-        return "\n".join(parts)
-
-    chained_blocks = split_chained_tracebacks(tracebacks)
-
-    for i, block in enumerate(chained_blocks):
-
-        parts.append("```")
-        parts.append(block.strip())
-        parts.append("```")
-
-        if i < len(chained_blocks) - 1:
-            parts.append("\n---\n")
-            parts.append("During handling of the above exception, another exception occurred:")
-            parts.append("")
-
+def format_error_message(record: logging.LogRecord) -> str:
+    parts = [f"**{record.levelname}:** {record.getMessage()[:500]}"]
+    if record.exc_info:
+        cause = traceback.TracebackException(*record.exc_info)
+        while cause.__cause__ or (cause.__context__ and not cause.__suppress_context__):
+            cause = cause.__cause__ or cause.__context__
+        parts.append("**Cause:** " + "".join(cause.format_exception_only()).strip()[:700])
+    thread_id = getattr(record, "thread_id", "-")
+    if str(thread_id).isdigit():
+        parts.append(f"**Thread ID:** `{thread_id}`")
+    parts.append(f"**Source:** `{record.filename}:{record.lineno}`")
     return "\n".join(parts)
 
 
@@ -148,10 +98,9 @@ async def log_queue_watcher(send_message, channel_id, log_queue: Queue):
 
     while True:
         record = await loop.run_in_executor(None, _blocking_get)
-        message = formatter.format(record)
-        formatted_message = format_error_message(message)
         try:
-            await send_message(channel_id, formatted_message)
+            await send_message(channel_id, format_error_message(record))
+            if record.exc_info or record.stack_info or len(record.getMessage()) > 500:
+                await send_message(channel_id, file=("traceback.txt", formatter.format(record).encode("utf-8")))
         except Exception as e:
             duck_logger.debug(f"Failed to send log message to Discord: {e}")
-            duck_logger.debug(message)
