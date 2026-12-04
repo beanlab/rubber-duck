@@ -35,10 +35,10 @@ runtime-secrets*.json
 /production-runtime.json
 .codex
 /.vscode/
-/evaluation/docs/papers/*.pdf
-/evaluation/runs/
-/evaluation/results/
+/research/papers/
 /data/
+/experiments/runs/
+/experiments/results/
 /.agents/
 .terraform/
 .agents/scratch/

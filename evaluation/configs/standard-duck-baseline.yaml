@@ -1,7 +1,0 @@
-# See evaluation/docs/evaluation-design.md for candidate overrides.
-name: standard-duck-baseline
-tests:
-  - tests/ducks/standard_duck/test_standard_duck_responses.py
-candidates:
-  baseline: production-config.yaml
-repetitions: 3
