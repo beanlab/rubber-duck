@@ -44,20 +44,20 @@ async def test_named_and_inline_channel_builders(test_app, services):
     assert inline[30] is not named[10]
 
 
-@pytest.mark.parametrize("builder, error", [
+@pytest.mark.parametrize("factory_path, error", [
     ("missing-colon", ValueError),
-    ("src.main:missing_builder", ImportError),
-    ("missing.module:build", ImportError),
-    ("src.main:CONVERSATION_REVIEW_BUILDER", TypeError),
+    ("src.main:missing_factory", ImportError),
+    ("missing.module:ConversationReviewWorkflow", ImportError),
+    ("src.main:CONVERSATION_REVIEW_FACTORY", TypeError),
 ])
-async def test_invalid_builder_is_rejected(test_app, services, builder, error):
+async def test_invalid_factory_is_rejected(test_app, services, factory_path, error):
     with pytest.raises(error):
-        main._build_duck("invalid", {"builder": builder, "settings": {}}, test_app.config, **services)
+        main._build_duck("invalid", {"builder": factory_path, "settings": {}}, test_app.config, **services)
 
 
 async def test_builder_must_return_the_configured_name(test_app, services, monkeypatch):
     monkeypatch.setattr(
-        "src.workflows.standard_duck.standard_duck_workflow.build",
+        "src.workflows.standard_duck.standard_duck_workflow.StandardDuckWorkflow.build",
         lambda *_args, **_kwargs: SimpleNamespace(name="wrong"),
     )
     definition = test_app.config["ducks"]["standard-rubber-duck"]
@@ -73,7 +73,7 @@ async def test_unknown_named_duck_is_rejected(test_app, services):
 
 
 async def test_feedback_targets_are_opt_in_and_deduplicated(test_app):
-    review = {"builder": main.CONVERSATION_REVIEW_BUILDER, "settings": {"target_channel_ids": [10, 20]}}
+    review = {"builder": main.CONVERSATION_REVIEW_FACTORY, "settings": {"target_channel_ids": [10, 20]}}
     config = {"ducks": {"review": review}, "servers": {"test": {"channels": {
         "inline": {"channel_id": 40, "duck": review},
     }}}}

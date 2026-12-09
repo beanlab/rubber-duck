@@ -26,6 +26,35 @@ class ConversationReviewWorkflow:
     commands = []
     tool_caches = []
 
+    @classmethod
+    def build(
+        cls,
+        name: str,
+        settings: ConversationReviewSettings,
+        *,
+        message_handler: MessageHandler,
+        metrics_handler: MetricsHandler,
+        responses_api: ResponsesAPI,
+        containers: dict[str, PythonExecContainer],
+        sql_session,
+        tool_configs: dict,
+        feedback_manager: FeedbackManager | None = None,
+    ) -> DuckConversation:
+        del responses_api, containers, sql_session, tool_configs
+        if feedback_manager is None:
+            raise ValueError(
+                "The conversation review duck requires a FeedbackManager"
+            )
+
+        return cls(
+            name=name,
+            settings=settings,
+            feedback_manager=feedback_manager,
+            record_feedback=metrics_handler.record_feedback,
+            send_message=message_handler.send_text,
+            add_reaction=message_handler.add_reaction,
+        )
+
     def __init__(
         self,
         name: str,
@@ -241,30 +270,3 @@ class ConversationReviewWorkflow:
                 review_thread_id,
                 "*This conversation has timed out.*",
             )
-
-
-def build(
-    name: str,
-    settings: ConversationReviewSettings,
-    *,
-    message_handler: MessageHandler,
-    metrics_handler: MetricsHandler,
-    responses_api: ResponsesAPI,
-    containers: dict[str, PythonExecContainer],
-    sql_session,
-    tool_configs: dict,
-    feedback_manager: FeedbackManager | None = None,
-) -> DuckConversation:
-    del responses_api, containers, sql_session, tool_configs
-    if feedback_manager is None:
-        raise ValueError(
-            "The conversation review duck requires a FeedbackManager")
-
-    return ConversationReviewWorkflow(
-        name=name,
-        settings=settings,
-        feedback_manager=feedback_manager,
-        record_feedback=metrics_handler.record_feedback,
-        send_message=message_handler.send_text,
-        add_reaction=message_handler.add_reaction,
-    )

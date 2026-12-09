@@ -9,7 +9,12 @@ from openai.types.responses import EasyInputMessage
 from pydantic import BaseModel, ConfigDict, JsonValue, RootModel
 from quest import step
 
-from ...duck_protocols import DuckContext, DuckConversation, MessageHandler, MetricsHandler
+from ...duck_protocols import (
+    DuckContext,
+    DuckConversation,
+    MessageHandler,
+    MetricsHandler,
+)
 from ...gen_ai.ai_responses import AIResponse, Agent, ResponsesAPI
 from ...utils.config_types import HistoryType
 from ...utils.logger import duck_logger
@@ -203,6 +208,54 @@ def format_results_as_history(results: list[SendableArtifact]) -> list[HistoryTy
 class StatsDuckWorkflow:
     commands = []
     tool_caches = []
+
+    @classmethod
+    def build(
+        cls,
+        name: str,
+        settings: dict,
+        *,
+        message_handler: MessageHandler,
+        metrics_handler: MetricsHandler,
+        responses_api: ResponsesAPI,
+        containers: dict[str, PythonExecContainer],
+        sql_session: "Session",
+        tool_configs: dict,
+        feedback_manager: "FeedbackManager | None" = None,
+    ) -> DuckConversation:
+        try:
+            sandbox = containers["stats-python-sandbox"]
+        except KeyError as error:
+            if len(containers) != 1:
+                raise ValueError(
+                    "The new stats duck requires a 'stats-python-sandbox' container"
+                ) from error
+            sandbox = next(iter(containers.values()))
+
+        agent = build_stats_agent(settings["agent"])
+        dataset_prompt = (
+            f"Available datasets and metadata:\n{_dataset_context(sandbox)}"
+        )
+
+        return cls(
+            name=name,
+            introduction=settings.get("introduction", INTRODUCTION),
+            decision_agent=_stage_agent(
+                agent,
+                "decision.md",
+                dataset_prompt,
+                output_format=DecisionModel,
+            ),
+            order_agent=_stage_agent(agent, "order.md", dataset_prompt),
+            coder_agent=_stage_agent(agent, "coder.md", dataset_prompt),
+            clarification_agent=_stage_agent(agent, "clarification.md"),
+            responses_api=responses_api,
+            sandbox=sandbox,
+            message_handler=message_handler,
+            record_message=metrics_handler.record_message,
+            record_usage=metrics_handler.record_usage,
+            record_stats_cache_event=metrics_handler.record_stats_cache_event,
+        )
 
     def __init__(
             self,
@@ -623,51 +676,4 @@ def build_stats_agent(settings: dict[str, Any]) -> Agent:
         model=settings["engine"],
         prompt=prompt,
         reasoning=settings.get("reasoning"),
-    )
-
-
-def build(
-        name: str,
-        settings: dict,
-        *,
-        message_handler: MessageHandler,
-        metrics_handler: MetricsHandler,
-        responses_api: ResponsesAPI,
-        containers: dict[str, PythonExecContainer],
-        sql_session: "Session",
-        tool_configs: dict,
-        feedback_manager: "FeedbackManager | None" = None,
-) -> DuckConversation:
-    try:
-        sandbox = containers["stats-python-sandbox"]
-    except KeyError as error:
-        if len(containers) != 1:
-            raise ValueError(
-                "The new stats duck requires a 'stats-python-sandbox' container"
-            ) from error
-        sandbox = next(iter(containers.values()))
-
-    agent = build_stats_agent(settings["agent"])
-    dataset_prompt = (
-        f"Available datasets and metadata:\n{_dataset_context(sandbox)}"
-    )
-
-    return StatsDuckWorkflow(
-        name=name,
-        introduction=settings.get("introduction", INTRODUCTION),
-        decision_agent=_stage_agent(
-            agent,
-            "decision.md",
-            dataset_prompt,
-            output_format=DecisionModel,
-        ),
-        order_agent=_stage_agent(agent, "order.md", dataset_prompt),
-        coder_agent=_stage_agent(agent, "coder.md", dataset_prompt),
-        clarification_agent=_stage_agent(agent, "clarification.md"),
-        responses_api=responses_api,
-        sandbox=sandbox,
-        message_handler=message_handler,
-        record_message=metrics_handler.record_message,
-        record_usage=metrics_handler.record_usage,
-        record_stats_cache_event=metrics_handler.record_stats_cache_event,
     )

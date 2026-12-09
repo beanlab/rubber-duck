@@ -106,7 +106,7 @@ class AgentConversationSettings(TypedDict):
 
 
 class DuckConfig(TypedDict):
-    builder: str  # path to build_duck function, e.g. ducks/standard_duck.py:build_standard_duck
+    builder: str  # module:class path to a DuckFactory
     settings: dict  # specific settings for the duck
 
 

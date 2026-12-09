@@ -467,6 +467,31 @@ class RegistrationWorkflow:
         self.name = name
         self._registration = registration
 
+    @classmethod
+    def build(
+        cls,
+        name: str,
+        settings: RegistrationSettings,
+        *,
+        message_handler: RegistrationMessageHandler,
+        metrics_handler: MetricsHandler,
+        responses_api: ResponsesAPI,
+        containers: dict[str, "PythonExecContainer"],
+        sql_session: "Session",
+        tool_configs: dict[str, object],
+        feedback_manager: "FeedbackManager | None" = None,
+    ) -> DuckConversation:
+        del metrics_handler, responses_api, containers, sql_session, tool_configs
+        registration = Registration(
+            send_message=message_handler.send_text,
+            get_channel=None,
+            fetch_guild=message_handler.fetch_guild,
+            email_sender=EmailSender(REGISTRATION_SENDER_EMAIL),
+            settings=settings,
+            retry_protocol=REGISTRATION_RETRY_PROTOCOL,
+        )
+        return cls(name, registration)
+
     async def __call__(self, context: DuckContext):
         info = RegistrationInfo(None, False, False, None, None, None)
         try:
@@ -517,27 +542,3 @@ class RegistrationWorkflow:
                 context.thread_id,
                 "Registration complete. You’re all set.",
             )
-
-
-def build(
-    name: str,
-    settings: RegistrationSettings,
-    *,
-    message_handler: RegistrationMessageHandler,
-    metrics_handler: MetricsHandler,
-    responses_api: ResponsesAPI,
-    containers: dict[str, "PythonExecContainer"],
-    sql_session: "Session",
-    tool_configs: dict[str, object],
-    feedback_manager: "FeedbackManager | None" = None,
-) -> DuckConversation:
-    del metrics_handler, responses_api, containers, sql_session, tool_configs
-    registration = Registration(
-        send_message=message_handler.send_text,
-        get_channel=None,
-        fetch_guild=message_handler.fetch_guild,
-        email_sender=EmailSender(REGISTRATION_SENDER_EMAIL),
-        settings=settings,
-        retry_protocol=REGISTRATION_RETRY_PROTOCOL,
-    )
-    return RegistrationWorkflow(name, registration)

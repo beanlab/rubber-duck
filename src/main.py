@@ -14,7 +14,12 @@ from .commands.bot_commands import BotCommands
 from .commands.command import create_commands
 from .conversation.threads import SetupConversationThread
 from .duck_orchestrator import DuckOrchestrator
-from .duck_protocols import DuckBuilder, DuckConversation, MessageHandler, MetricsHandler
+from .duck_protocols import (
+    DuckConversation,
+    DuckFactory,
+    MessageHandler,
+    MetricsHandler,
+)
 from .gen_ai.ai_responses import ResponsesAPI
 from .metrics.feedback_manager import FeedbackManager
 from .metrics.reporter import Reporter
@@ -32,7 +37,7 @@ from .utils.protocols import ToolCache
 from .utils.python_exec_container import build_containers
 from .utils.persistent_queue import PersistentQueue
 from .workflows.conversation_review.notifier import (
-    CONVERSATION_REVIEW_BUILDER,
+    CONVERSATION_REVIEW_FACTORY,
     FeedbackNotifier,
 )
 
@@ -54,22 +59,25 @@ def _build_duck(
         sql_session,
         feedback_manager: FeedbackManager | None = None,
 ) -> DuckConversation:
-    builder_path = duck_config["builder"]
+    factory_path = duck_config["builder"]
     try:
-        module_name, builder_name = builder_path.rsplit(":", 1)
+        module_name, factory_name = factory_path.rsplit(":", 1)
     except ValueError as error:
         raise ValueError(
-            f"Invalid duck builder '{builder_path}'; expected 'module:function'"
+            f"Invalid duck factory '{factory_path}'; expected 'module:object'"
         ) from error
 
     try:
         module = import_module(module_name)
-        builder: DuckBuilder = getattr(module, builder_name)
+        factory: DuckFactory = getattr(module, factory_name)
     except (ImportError, AttributeError) as error:
-        raise ImportError(f"Could not load duck builder '{builder_path}'") from error
+        raise ImportError(f"Could not load duck factory '{factory_path}'") from error
 
+    builder = getattr(factory, "build", None)
     if not callable(builder):
-        raise TypeError(f"Duck builder is not callable: {builder_path}")
+        raise TypeError(
+            f"Duck factory has no callable build method: {factory_path}"
+        )
 
     builder_kwargs = {
         "message_handler": message_handler,
@@ -82,7 +90,7 @@ def _build_duck(
     if feedback_manager is not None:
         builder_kwargs["feedback_manager"] = feedback_manager
 
-    duck = builder(name, duck_config["settings"], **builder_kwargs)
+    duck = factory.build(name, duck_config["settings"], **builder_kwargs)
     if duck.name != name:
         raise ValueError(
             f"Duck builder for '{name}' returned a duck named '{duck.name}'"
@@ -181,7 +189,7 @@ def _build_feedback_queues(config: Config, sql_session):
     target_channel_ids = {
         target_channel_id
         for duck_config in _iter_duck_configs(config)
-        if duck_config.get("builder") == CONVERSATION_REVIEW_BUILDER
+        if duck_config.get("builder") == CONVERSATION_REVIEW_FACTORY
         for target_channel_id in duck_config.get("settings", {}).get(
             "target_channel_ids", []
         )
