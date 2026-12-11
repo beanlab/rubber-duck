@@ -3,7 +3,7 @@ import io
 import json
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal, TypedDict, Mapping
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal, TypedDict, Mapping, TypeGuard
 
 from openai import BadRequestError
 from openai.types.responses import EasyInputMessage
@@ -14,7 +14,7 @@ from ...duck_protocols import DuckContext, DuckConversation, MessageHandler, Met
 from ...gen_ai.ai_responses import AIResponse, Agent, GenAIException, ResponsesAPI
 from ...utils.config_types import HistoryType
 from ...utils.logger import duck_logger
-from ...utils.message_utils import prepare_message, wait_for_message
+from ...utils.message_utils import prepare_message, remove_file_inputs, wait_for_message
 from ...utils.python_exec_container import PythonExecContainer
 
 if TYPE_CHECKING:
@@ -57,7 +57,7 @@ class DatasetOrderModel(BaseModel):
     data: str | None
 
 
-def _is_dataset_order(order):
+def _is_dataset_order(order: "StatsOrder") -> TypeGuard[DatasetOrder]:
     return 'action' in order
 
 
@@ -231,7 +231,6 @@ class StatsDuckWorkflow:
         self._sandbox = sandbox
         self._message_handler = message_handler
         self._wait_message = step(wait_message)
-        self._prepare_message = step(prepare_message)
         self._record_message = step(record_message)
         self._record_usage = step(record_usage)
         self._record_stats_cache_event = step(record_stats_cache_event)
@@ -336,10 +335,10 @@ class StatsDuckWorkflow:
         )
         await self._record_response(context, response["outputs"])
         await self._record_response_usage(context, response)
-        code = response["result"].strip()
-        if not code:
+        code = response["result"]
+        if not isinstance(code, str) or not code.strip():
             raise ValueError("The coder agent returned no Python code")
-        return code
+        return code.strip()
 
     def _handle_dataset_order(self, order: DatasetOrder) -> list[SendableArtifact]:
         if order["action"] == "list_datasets":
@@ -356,7 +355,7 @@ class StatsDuckWorkflow:
             return [{"type": "text", "content": content}]
 
         elif order["action"] == "describe_dataset":
-            description = self._sandbox.describe_dataset(order["data"])
+            description = self._sandbox.describe_dataset(order["data"] or "")
             return [{
                 "type": "text",
                 "content": description or f"Dataset '{order['data']}' was not found.",
@@ -365,7 +364,7 @@ class StatsDuckWorkflow:
         else:
             raise NotImplementedError(order['action'])
 
-    async def _handle_code_execution_order(self, context: DuckContext, analysis_order: PlotOrder | AnalysisOrder):
+    async def _handle_code_execution_order(self, context: DuckContext, analysis_order: PlotOrder | AnalysisOrder) -> list[SendableArtifact]:
         code = await self._generate_code(context, analysis_order)
         result = await self._sandbox.run_code(code)
         artifacts = None
@@ -575,12 +574,7 @@ class StatsDuckWorkflow:
             if message is None:
                 return history
 
-            try:
-                async with self._message_handler.typing(context.thread_id):
-                    user_message = await self._prepare_message(message, history)
-            except ValueError as error:
-                await self._message_handler.send_text(context.thread_id, str(error))
-                continue
+            user_message = prepare_message(message)
             await self._record_message(
                 context.guild_id,
                 context.conversation_id,
@@ -588,19 +582,24 @@ class StatsDuckWorkflow:
                 "message",
                 json.dumps(message if message.get("files") else user_message),
             )
-            history.append(EasyInputMessage(
-                role="user",
-                content=user_message,
-                type="message",
-            ).model_dump())
+            history.append(EasyInputMessage.model_validate(
+                {"role": "user", "content": user_message, "type": "message"}
+            ).model_dump(exclude_none=True))
+
+            if message.get("files") and not message["content"].strip():
+                question = "What would you like me to do with your upload?"
+                await self._message_handler.send_text(context.thread_id, question)
+                history.append(EasyInputMessage(role="assistant", content=question, type="message").model_dump())
+                await self._record_message(context.guild_id, context.conversation_id, context.author_id,
+                                           "assistant", json.dumps(question))
+                continue
 
             async with self._message_handler.typing(context.thread_id):
                 try:
                     decision = await self._decide(context, history)
                 except GenAIException as error:
-                    if not message.get("files") or not isinstance(error.exception, BadRequestError):
+                    if not isinstance(error.exception, BadRequestError) or not remove_file_inputs(history):
                         raise
-                    history.pop()
                     await self._message_handler.send_text(context.thread_id,
                         "I couldn't process that upload. Please try another format or paste its relevant contents.")
                     continue
@@ -608,7 +607,7 @@ class StatsDuckWorkflow:
                 if decision["analysis_requested"]:
                     order = await self._order_from_menu(
                         context,
-                        decision.get("analysis_description", ""),
+                        decision["analysis_description"] or "",
                     )
                     key = as_stable_key(order)
                     results = await self._fulfill_order_with_cache_logging(

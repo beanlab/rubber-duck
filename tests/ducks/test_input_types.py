@@ -2,14 +2,16 @@
 
 import io
 import json
+import base64
 
 import httpx
 from openai import BadRequestError
-from PIL import Image
+from PIL import Image, ImageDraw
 import pytest
 from sqlalchemy import select
 
 from src.storage.sql_metrics import MessagesModel
+from src.duck_protocols import DuckContext
 from src.utils import message_utils
 from tests.drivers.application import start_conversation, wait_for_turn
 from tests.drivers.provider import response
@@ -20,66 +22,69 @@ pytestmark = pytest.mark.anyio
 
 
 @pytest.fixture
-def upload(monkeypatch):
-    contents = {}
-    client = httpx.AsyncClient
-    monkeypatch.setattr(message_utils.httpx, "AsyncClient", lambda **kwargs: client(
-        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=contents[request.url.path])), **kwargs))
-
-    def attach(name, data):
-        path = f"/attachments/1/{len(contents)}/{name}"
-        contents[path] = data
-        return {"filename": name, "url": f"https://cdn.discordapp.com{path}", "size": len(data)}
-
+def upload():
+    def attach(name):
+        return {"filename": name, "url": f"https://cdn.discordapp.com/attachments/1/2/{name}?ex=abc&hm=signature", "size": 100}
     return attach
 
 
-@pytest.mark.parametrize("name, data, part_type", [
-    ("notes.txt", b"hello", "input_text"), ("notes.unknown", b"hello", "input_text"),
-    ("table.csv", b"value\n7\n", "input_text"), ("report.pdf", b"%PDF-1.7", "input_file"),
-    ("document.docx", b"PK\x00\xff", "input_file"), ("program.bin", b"\x00\xff", "input_file"),
+@pytest.mark.parametrize("name, kind, url_key", [
+    ("notes.txt", "input_file", "file_url"), ("notes.unknown", "input_file", "file_url"),
+    ("table.csv", "input_file", "file_url"), ("report.pdf", "input_file", "file_url"),
+    ("document.docx", "input_file", "file_url"), ("program.bin", "input_file", "file_url"),
+    ("picture.png", "input_image", "image_url"), ("picture.jpg", "input_image", "image_url"),
+    ("picture.webp", "input_image", "image_url"),
 ])
-async def test_file_contents_and_caption(upload, name, data, part_type):
-    parts = await message_utils.prepare_message({"content": "Read this", "files": [upload(name, data)]})
-    assert parts[0] == {"type": "input_text", "text": "Read this"}
-    assert parts[-1]["type"] == part_type
-    assert "data:" in parts[-1]["file_data"] if part_type == "input_file" else data.decode() in parts[-1]["text"]
+def test_uploads_use_discord_references(upload, name, kind, url_key):
+    attachment = upload(name)
+    reference = {"type": kind, url_key: attachment["url"]}
+    if kind == "input_image":
+        reference["detail"] = "auto"
+    parts = message_utils.prepare_message({"content": "Read this", "files": [attachment]})
+    assert parts == [
+        {"type": "input_text", "text": "Read this"},
+        {"type": "input_text", "text": f"Uploaded file: {name}"},
+        reference,
+    ]
 
 
-@pytest.mark.parametrize("format", ["PNG", "BMP", "TIFF", "WEBP", "JPEG"])
-async def test_images_and_multiple_attachments(upload, format):
-    output = io.BytesIO()
-    Image.new("RGB", (10, 10), "red").save(output, format=format)
-    parts = await message_utils.prepare_message({"content": "", "files": [
-        upload(f"picture.{format.lower()}", output.getvalue()), upload("notes.txt", b"caption"),
-    ]})
-    assert parts[1]["type"] == "input_image" and parts[1]["image_url"].startswith("data:image/png;base64,")
-    assert parts[-1]["text"] == "caption"
-
-
-@pytest.mark.parametrize("url,size", [
-    ("https://localhost/private", 10), ("https://cdn.discordapp.com.evil.test/attachments/1/2/file", 10),
-    ("https://cdn.discordapp.com/attachments/1/2/file", 11 * 1024 * 1024),
-    ("https://cdn.discordapp.com/attachments/1/2/file", 0),
-])
-async def test_invalid_uploads_are_rejected_before_download(url, size):
-    with pytest.raises(ValueError):
-        await message_utils.prepare_message({"content": "", "files": [{"url": url, "filename": "file", "size": size}]})
-
-
-async def test_download_checks_actual_size(upload):
-    attachment = upload("large.txt", b"x" * (10 * 1024 * 1024 + 1))
-    attachment["size"] = 1
-    with pytest.raises(ValueError, match="10 MiB"):
-        await message_utils.prepare_message({"content": "", "files": [attachment]})
+def test_multiple_attachments(upload):
+    image, file = upload("picture.png"), upload("notes.txt")
+    parts = message_utils.prepare_message({"content": "", "files": [image, file]})
+    assert parts[1] == {"type": "input_image", "image_url": image["url"], "detail": "auto"}
+    assert parts[-1] == {"type": "input_file", "file_url": file["url"]}
 
 
 async def test_text_receiver_contract_and_timeout():
-    assert await message_utils.prepare_message({"content": "Hello"}) == "Hello"
+    assert message_utils.prepare_message({"content": "Hello"}) == "Hello"
     assert await run_in_workflow(message_utils.wait_for_message, 0.01) is None
 
 
-async def test_upload_followup_and_provider_rejection(test_app, duck, model_responses, upload):
+@pytest.mark.prompt_eval
+@pytest.mark.parametrize("provider_client", ["live"], indirect=True)
+async def test_stats_upload_caption_does_not_invent_a_task(test_app, stats_duck):
+    image = Image.new("RGB", (450, 100), "white")
+    ImageDraw.Draw(image).text((10, 40), "Plot a histogram of cereal calories.", fill="black")
+    output = io.BytesIO()
+    image.save(output, format="PNG")
+    history = [{"role": "user", "content": [
+        {"type": "input_text", "text": "Here is my file. Uploaded file: histogram.png"},
+        {"type": "input_image", "image_url": "data:image/png;base64," + base64.b64encode(output.getvalue()).decode()},
+    ]}]
+    context = DuckContext(1, 10, 3, "<@3>", "", 4, 5, 1)
+    decision = await run_in_workflow(stats_duck._decide, context, history, sql_session=test_app.session)
+    assert not decision["analysis_requested"]
+    assert decision["missing_information"]
+    clarification = await run_in_workflow(
+        stats_duck._help_user_towards_a_decision, context, history, decision["missing_information"],
+        sql_session=test_app.session,
+    )
+    assert "?" in clarification["result"]
+    assert not test_app.containers["stats-python-sandbox"].executions
+
+
+@pytest.mark.parametrize("caption", ["", " \n "])
+async def test_upload_waits_for_instructions_and_recovers_from_rejection(test_app, duck, model_responses, upload, caption):
     result = await start_conversation(test_app, duck)
 
     async def send(text, files=()):
@@ -94,19 +99,34 @@ async def test_upload_followup_and_provider_rejection(test_app, duck, model_resp
             model_responses.append(response(decision(missing="Describe the uploaded contents.")))
         model_responses.append(response("The file says hello."))
 
+    attachment = upload("notes.txt")
+    deliveries = await send(caption, [attachment])
+    question = "What would you like me to do with your upload?"
+    assert deliveries[-1]["text"] == question
+    assert not test_app.provider.calls
+
     answer()
-    await send("", [upload("notes.txt", b"hello")])
+    await send("Please read the greeting in that file.")
     first = next(item for item in test_app.provider.calls[0]["request"]["input"] if isinstance(item.get("content"), list))
+    assert first["content"][-1] == {"type": "input_file", "file_url": attachment["url"]}
+    assert question in str(test_app.provider.calls[0]["request"]["input"])
     answer()
     await send("What did my file say?")
     assert first in test_app.provider.calls[-1]["request"]["input"]
+    call_count = len(test_app.provider.calls)
+    deliveries = await send("", [upload("program.bin")])
+    assert deliveries[-1]["text"] == question
+    assert len(test_app.provider.calls) == call_count
     model_responses.append(BadRequestError("Unsupported upload", response=httpx.Response(400,
         request=httpx.Request("POST", "https://api.openai.com/v1/responses")), body={}))
-    deliveries = await send("", [upload("program.bin", b"\x00\xff")])
+    deliveries = await send("Please read the new upload.")
     assert "another format" in deliveries[-1]["text"]
     answer()
     await send("Hello again")
-    assert "program.bin" not in str(test_app.provider.calls[-1]["request"]["input"])
+    assert "input_file" not in str(test_app.provider.calls[-1]["request"]["input"])
+    answer()
+    await send("Please read this file.", [upload("new-notes.txt")])
+    assert "input_file" in str(test_app.provider.calls[-1]["request"]["input"])
     records = test_app.session.scalars(select(MessagesModel).where(MessagesModel.type == "message")).all()
     assert json.loads(records[0].output)["files"][0]["filename"] == "notes.txt"
     assert all("base64," not in record.output for record in records)
