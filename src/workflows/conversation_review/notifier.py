@@ -7,9 +7,7 @@ from ...utils.config_types import CHANNEL_ID, ServerConfig
 from ...utils.logger import duck_logger
 from ...utils.protocols import SendMessage
 
-CONVERSATION_REVIEW_BUILDER = (
-    "src.workflows.conversation_review.conversation_review_workflow:build"
-)
+CONVERSATION_REVIEW_FACTORY_NAME = "conversation-review-factory"
 FEEDBACK_CHECK_HOUR = 9
 FEEDBACK_CHECK_MINUTE = 0
 
@@ -78,8 +76,8 @@ class FeedbackNotifier:
                 if not isinstance(duck_config, dict):
                     continue
 
-                builder: object = duck_config.get("builder")
-                if builder != CONVERSATION_REVIEW_BUILDER:
+                factory_name: object = duck_config.get("duck-factory")
+                if factory_name != CONVERSATION_REVIEW_FACTORY_NAME:
                     continue
 
                 review_channel_id = channel_config["channel_id"]

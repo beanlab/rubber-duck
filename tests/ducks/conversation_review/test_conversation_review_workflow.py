@@ -3,7 +3,7 @@
 import pytest
 from sqlalchemy import select
 
-from src.main import CONVERSATION_REVIEW_BUILDER
+from src.main import CONVERSATION_REVIEW_FACTORY_NAME
 from src.storage.sql_metrics import FeedbackModel
 from tests.drivers.application import build_duck, start_conversation, wait_for_completion, wait_for_turn
 from tests.drivers.quest import run_in_workflow
@@ -14,7 +14,8 @@ pytestmark = pytest.mark.anyio
 @pytest.fixture
 def review_duck(test_app):
     test_app.config["ducks"]["review"] = {
-        "builder": CONVERSATION_REVIEW_BUILDER, "settings": {"target_channel_ids": [10]},
+        "duck-factory": CONVERSATION_REVIEW_FACTORY_NAME,
+        "settings": {"target_channel_ids": [10]},
     }
     test_app.channel_configs[20] = {"channel_id": 20, "timeout": 0.5}
     return build_duck(test_app, "review", channel_id=20)

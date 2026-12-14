@@ -12,7 +12,7 @@
 - `RegistrationWorkflow` runs `Registration.run(...)` in a fixed sequence and sends the completion message directly; it does not use an agent.
 - `AssignmentFeedbackWorkflow` collects a markdown report, resolves assignment/project, loads rubric/rules, grades each rubric item, and returns markdown-formatted feedback.
 - The conversation-review builder consumes the target-channel queues that `main.py` constructs from its settings; reviewers receive a jump link to the opening message and a link to its thread.
-- Configure it as a named duck with `builder: src.workflows.conversation_review.conversation_review_workflow:build` and `settings.target_channel_ids`, then reference that duck from the reviewer channel.
+- Register its builder under `duck-factories.conversation-review-factory`, set a duck’s `duck-factory` to `conversation-review-factory` with `settings.target_channel_ids`, then reference that named duck from the reviewer channel. Inline channel ducks use the same `duck-factory` reference.
 
 ## Dependencies
 

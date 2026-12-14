@@ -109,3 +109,7 @@ class DuckBuilder(Protocol):
             tool_configs: dict,
             feedback_manager: "FeedbackManager | None" = None,
     ) -> DuckConversation: ...
+
+
+class DuckFactory(Protocol):
+    build: DuckBuilder

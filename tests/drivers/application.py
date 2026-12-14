@@ -17,7 +17,7 @@ from src.duck_orchestrator import DuckOrchestrator
 from src.duck_protocols import DuckContext
 from src.gen_ai.ai_responses import ResponsesAPI
 from src.metrics.feedback_manager import FeedbackManager
-from src.main import _build_duck
+from src.main import _build_duck, build_duck_factories
 from src.rubber_duck_app import RubberDuckApp
 from src.storage.serializer import workflow_serializer
 from src.storage.sql_conversations import ConversationThreadModel, SQLConversationStore
@@ -129,7 +129,8 @@ async def open_environment(config, directory, *, client, containers=None, channe
 def build_duck(app, name, *, channel_id=10):
     definition = app.config["ducks"][name]
     duck = _build_duck(
-        name, deepcopy(definition), app.config, message_handler=app.messages,
+        name, deepcopy(definition), app.config, build_duck_factories(app.config),
+        message_handler=app.messages,
         metrics_handler=app.metrics, responses_api=app.responses_api,
         containers=app.containers, sql_session=app.session,
         feedback_manager=app.feedback,

@@ -24,7 +24,14 @@ def test_shared_discord_config_resolves_test_channels_and_production_ducks():
     channels = [channel for server in config["servers"].values() for channel in server["channels"].values()]
     assert {channel["duck"] for channel in channels} == {"standard-rubber-duck", "stats-duck", "cs-stats-duck"}
     assert all(isinstance(channel["channel_id"], int) and channel["timeout"] <= 30 for channel in channels)
-    assert all(config["ducks"][channel["duck"]]["builder"].startswith("src.workflows.") for channel in channels)
+    factory_names = {
+        config["ducks"][channel["duck"]]["duck-factory"]
+        for channel in channels
+    }
+    assert all(
+        config["duck-factories"][name]["builder"].startswith("src.workflows.")
+        for name in factory_names
+    )
     sandbox, = config["containers"].values()
     assert sandbox["resources"] == [{"source": "datasets/", "target": "/home/sandbox/datasets/"}]
 

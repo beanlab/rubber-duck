@@ -6,7 +6,12 @@ from openai.types.responses import EasyInputMessage
 from quest import step
 
 from ...gen_ai.ai_responses import Agent, ResponsesAPI
-from ...duck_protocols import DuckContext, DuckConversation, MessageHandler, MetricsHandler
+from ...duck_protocols import (
+    DuckContext,
+    DuckConversation,
+    MessageHandler,
+    MetricsHandler,
+)
 from ...utils.config_types import HistoryType
 from ...utils.message_utils import wait_for_message
 
@@ -30,7 +35,12 @@ def build_standard_agent(settings: dict[str, Any]) -> Agent:
     )
 
 
-def build(
+class StandardDuckWorkflow:
+    commands = []
+
+    @classmethod
+    def build(
+        cls,
         name: str,
         settings: dict,
         *,
@@ -41,20 +51,16 @@ def build(
         sql_session: "Session",
         tool_configs: dict,
         feedback_manager: "FeedbackManager | None" = None,
-) -> DuckConversation:
-    return StandardDuckWorkflow(
-        name=name,
-        agent=build_standard_agent(settings["agent"]),
-        responses_api=responses_api,
-        typing=message_handler.typing,
-        record_message=metrics_handler.record_message,
-        record_usage=metrics_handler.record_usage,
-        send_message=message_handler.send_text,
-    )
-
-
-class StandardDuckWorkflow:
-    commands = []
+    ) -> DuckConversation:
+        return cls(
+            name=name,
+            agent=build_standard_agent(settings["agent"]),
+            responses_api=responses_api,
+            typing=message_handler.typing,
+            record_message=metrics_handler.record_message,
+            record_usage=metrics_handler.record_usage,
+            send_message=message_handler.send_text,
+        )
 
     def __init__(
             self,

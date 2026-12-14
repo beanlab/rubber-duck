@@ -26,6 +26,7 @@ async def test_named_and_inline_channel_builders(test_app, services):
     standard = deepcopy(test_app.config["ducks"]["standard-rubber-duck"])
     services["containers"] = {"stats-python-sandbox": SimpleNamespace(get_dataset_inventory=lambda: [])}
     config = {
+        "duck-factories": test_app.config["duck-factories"],
         "ducks": {"standard": standard, "stats": test_app.config["ducks"]["stats-duck"]},
         "servers": {"test": {"channels": {
             "one": {"channel_id": 10, "duck": "standard"},
@@ -35,8 +36,12 @@ async def test_named_and_inline_channel_builders(test_app, services):
             "statistics": {"channel_id": 50, "duck": "stats"},
         }}},
     }
-    named = main.build_ducks(config, **services)
-    inline = main.build_channel_custom_ducks(config, **services)
+    factories = main.build_duck_factories(config)
+    assert set(factories) == set(config["duck-factories"])
+    named = main.build_ducks(config, duck_factories=factories, **services)
+    inline = main.build_channel_custom_ducks(
+        config, duck_factories=factories, **services
+    )
     assert set(named) == {10, 20, 50} and named[10] is named[20]
     assert isinstance(named[10], StandardDuckWorkflow)
     assert isinstance(named[50], StatsDuckWorkflow)
@@ -44,36 +49,57 @@ async def test_named_and_inline_channel_builders(test_app, services):
     assert inline[30] is not named[10]
 
 
-@pytest.mark.parametrize("builder, error", [
+@pytest.mark.parametrize("factory_path, error", [
     ("missing-colon", ValueError),
-    ("src.main:missing_builder", ImportError),
-    ("missing.module:build", ImportError),
-    ("src.main:CONVERSATION_REVIEW_BUILDER", TypeError),
+    ("src.main:missing_factory", ImportError),
+    ("missing.module:ConversationReviewWorkflow", ImportError),
+    ("src.main:CONVERSATION_REVIEW_FACTORY_NAME", TypeError),
 ])
-async def test_invalid_builder_is_rejected(test_app, services, builder, error):
+async def test_invalid_factory_is_rejected(test_app, factory_path, error):
+    config = {"duck-factories": {"test-factory": {"builder": factory_path}}}
     with pytest.raises(error):
-        main._build_duck("invalid", {"builder": builder, "settings": {}}, test_app.config, **services)
+        main.build_duck_factories(config)
+
+
+async def test_unknown_factory_name_is_rejected(test_app, services):
+    definition = deepcopy(test_app.config["ducks"]["standard-rubber-duck"])
+    definition["duck-factory"] = "missing-factory"
+    with pytest.raises(KeyError, match="unknown duck factory 'missing-factory'"):
+        main._build_duck("standard", definition, test_app.config, {}, **services)
 
 
 async def test_builder_must_return_the_configured_name(test_app, services, monkeypatch):
     monkeypatch.setattr(
-        "src.workflows.standard_duck.standard_duck_workflow.build",
+        "src.workflows.standard_duck.standard_duck_workflow.StandardDuckWorkflow.build",
         lambda *_args, **_kwargs: SimpleNamespace(name="wrong"),
     )
     definition = test_app.config["ducks"]["standard-rubber-duck"]
+    factories = main.build_duck_factories(test_app.config)
     with pytest.raises(ValueError, match="returned a duck named"):
-        main._build_duck("expected", definition, test_app.config, **services)
+        main._build_duck(
+            "expected", definition, test_app.config, factories, **services
+        )
 
 
 async def test_unknown_named_duck_is_rejected(test_app, services):
-    config = {"ducks": {"standard": test_app.config["ducks"]["standard-rubber-duck"]},
-              "servers": {"test": {"channels": {"bad": {"channel_id": 10, "duck": "missing"}}}}}
+    config = {
+        "duck-factories": test_app.config["duck-factories"],
+        "ducks": {"standard": test_app.config["ducks"]["standard-rubber-duck"]},
+        "servers": {"test": {"channels": {"bad": {"channel_id": 10, "duck": "missing"}}}},
+    }
     with pytest.raises(KeyError, match="was not built"):
-        main.build_ducks(config, **services)
+        main.build_ducks(
+            config,
+            duck_factories=main.build_duck_factories(config),
+            **services,
+        )
 
 
 async def test_feedback_targets_are_opt_in_and_deduplicated(test_app):
-    review = {"builder": main.CONVERSATION_REVIEW_BUILDER, "settings": {"target_channel_ids": [10, 20]}}
+    review = {
+        "duck-factory": main.CONVERSATION_REVIEW_FACTORY_NAME,
+        "settings": {"target_channel_ids": [10, 20]},
+    }
     config = {"ducks": {"review": review}, "servers": {"test": {"channels": {
         "inline": {"channel_id": 40, "duck": review},
     }}}}
