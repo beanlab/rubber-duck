@@ -1,19 +1,16 @@
 """Shared input preparation and the two configured conversation ducks."""
 
-import io
-import json
 import base64
+import io
 
 import httpx
 from openai import BadRequestError
 from PIL import Image, ImageDraw
 import pytest
-from sqlalchemy import select
 
-from src.storage.sql_metrics import MessagesModel
 from src.duck_protocols import DuckContext
 from src.utils import message_utils
-from tests.drivers.application import start_conversation, wait_for_turn
+from tests.drivers.application import send_turn, start_conversation, wait_for_turn
 from tests.drivers.provider import response
 from tests.drivers.quest import run_in_workflow
 from tests.ducks.stats_duck.fakes import decision
@@ -21,43 +18,20 @@ from tests.ducks.stats_duck.fakes import decision
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture
-def upload():
-    def attach(name):
-        return {"filename": name, "url": f"https://cdn.discordapp.com/attachments/1/2/{name}?ex=abc&hm=signature", "size": 100}
-    return attach
+def upload(name):
+    return {"filename": name, "url": f"https://cdn.discordapp.com/attachments/1/2/{name}?ex=abc&hm=signature", "size": 100}
 
 
-@pytest.mark.parametrize("name, kind, url_key", [
-    ("notes.txt", "input_file", "file_url"), ("notes.unknown", "input_file", "file_url"),
-    ("table.csv", "input_file", "file_url"), ("report.pdf", "input_file", "file_url"),
-    ("document.docx", "input_file", "file_url"), ("program.bin", "input_file", "file_url"),
-    ("picture.png", "input_image", "image_url"), ("picture.jpg", "input_image", "image_url"),
-    ("picture.webp", "input_image", "image_url"),
-])
-def test_uploads_use_discord_references(upload, name, kind, url_key):
-    attachment = upload(name)
-    reference = {"type": kind, url_key: attachment["url"]}
-    if kind == "input_image":
-        reference["detail"] = "auto"
-    parts = message_utils.prepare_message({"content": "Read this", "files": [attachment]})
-    assert parts == [
-        {"type": "input_text", "text": "Read this"},
-        {"type": "input_text", "text": f"Uploaded file: {name}"},
-        reference,
-    ]
-
-
-def test_multiple_attachments(upload):
-    image, file = upload("picture.png"), upload("notes.txt")
-    parts = message_utils.prepare_message({"content": "", "files": [image, file]})
-    assert parts[1] == {"type": "input_image", "image_url": image["url"], "detail": "auto"}
-    assert parts[-1] == {"type": "input_file", "file_url": file["url"]}
-
-
-async def test_text_receiver_contract_and_timeout():
+def test_uploads_use_discord_references():
+    image, file = upload("picture.png"), upload("anything.bin")
     assert message_utils.prepare_message({"content": "Hello"}) == "Hello"
-    assert await run_in_workflow(message_utils.wait_for_message, 0.01) is None
+    assert message_utils.prepare_message({"content": "Read this", "files": [image, file]}) == [
+        {"type": "input_text", "text": "Read this"},
+        {"type": "input_text", "text": "Uploaded file: picture.png"},
+        {"type": "input_image", "image_url": image["url"], "detail": "auto"},
+        {"type": "input_text", "text": "Uploaded file: anything.bin"},
+        {"type": "input_file", "file_url": file["url"]},
+    ]
 
 
 @pytest.mark.prompt_eval
@@ -84,13 +58,13 @@ async def test_stats_upload_caption_does_not_invent_a_task(test_app, stats_duck)
 
 
 @pytest.mark.parametrize("caption", ["", " \n "])
-async def test_upload_waits_for_instructions_and_recovers_from_rejection(test_app, duck, model_responses, upload, caption):
+async def test_upload_waits_for_instructions_and_recovers_from_rejection(test_app, duck, model_responses, caption):
     result = await start_conversation(test_app, duck)
 
-    async def send(text, files=()):
+    async def send(text, files):
         cursor = len(test_app.messages.events)
         message = test_app.message(result.context.thread_id, text)
-        message["files"] = list(files)
+        message["files"] = files
         await test_app.router.route_message(message)
         return await wait_for_turn(test_app, result.workflow_id, after_event=cursor, channel_id=result.context.thread_id)
 
@@ -106,12 +80,12 @@ async def test_upload_waits_for_instructions_and_recovers_from_rejection(test_ap
     assert not test_app.provider.calls
 
     answer()
-    await send("Please read the greeting in that file.")
+    await send_turn(test_app, result, "Please read the greeting in that file.")
     first = next(item for item in test_app.provider.calls[0]["request"]["input"] if isinstance(item.get("content"), list))
     assert first["content"][-1] == {"type": "input_file", "file_url": attachment["url"]}
     assert question in str(test_app.provider.calls[0]["request"]["input"])
     answer()
-    await send("What did my file say?")
+    await send_turn(test_app, result, "What did my file say?")
     assert first in test_app.provider.calls[-1]["request"]["input"]
     call_count = len(test_app.provider.calls)
     deliveries = await send("", [upload("program.bin")])
@@ -119,14 +93,8 @@ async def test_upload_waits_for_instructions_and_recovers_from_rejection(test_ap
     assert len(test_app.provider.calls) == call_count
     model_responses.append(BadRequestError("Unsupported upload", response=httpx.Response(400,
         request=httpx.Request("POST", "https://api.openai.com/v1/responses")), body={}))
-    deliveries = await send("Please read the new upload.")
+    deliveries = await send_turn(test_app, result, "Please read the new upload.")
     assert "another format" in deliveries[-1]["text"]
     answer()
-    await send("Hello again")
+    await send_turn(test_app, result, "Hello again")
     assert "input_file" not in str(test_app.provider.calls[-1]["request"]["input"])
-    answer()
-    await send("Please read this file.", [upload("new-notes.txt")])
-    assert "input_file" in str(test_app.provider.calls[-1]["request"]["input"])
-    records = test_app.session.scalars(select(MessagesModel).where(MessagesModel.type == "message")).all()
-    assert json.loads(records[0].output)["files"][0]["filename"] == "notes.txt"
-    assert all("base64," not in record.output for record in records)

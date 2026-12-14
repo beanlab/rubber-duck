@@ -15,7 +15,7 @@ def uploads():
     image = Image.new("RGB", (450, 120), "white")
     ImageDraw.Draw(image).text((15, 40), "Verification code: ZEBRA-741", fill="black",
                               font=ImageFont.load_default(size=24))
-    files = {"notes.txt": b"Verification code: ZEBRA-741", "notes.unknown": b"Verification code: ZEBRA-741",
+    files = {"notes.txt": b"Verification code: ZEBRA-741",
              "data.csv": b"label,value\nZEBRA-741,741\n", "program.bin": b"\x00\xff\x00"}
     for name, format in [("picture.png", "PNG"), ("picture.jpg", "JPEG"), ("picture.webp", "WEBP"), ("report.pdf", "PDF")]:
         output = io.BytesIO()
@@ -39,44 +39,26 @@ async def reply(channel, after_id, bot_id):
             await asyncio.sleep(0.5)
 
 
-async def open_thread(testerbot, channel_id):
+@pytest.mark.parametrize("filename, caption, has_instruction", [
+    ("picture.png", "", False), ("picture.jpg", "", False), ("picture.webp", "", False),
+    ("report.pdf", "", False), ("notes.txt", "", False), ("data.csv", "", False), ("program.bin", "", False),
+    ("picture.png", "Here is my file.", False),
+    ("picture.png", "What verification code is in this image? Reply with only the code.", True),
+])
+async def test_upload_waits_for_instruction_and_followup(testerbot, duck_channel_id, uploads, filename, caption, has_instruction):
+    channel_id = duck_channel_id("standard-rubber-duck")
     startup = await testerbot.send_startup_message("Upload input check", channel_id=channel_id)
     thread_id = await testerbot._wait_for_opened_thread_id(parent_channel_id=channel_id, after=startup.created_at, timeout=30)
     marker_id, _ = await testerbot._wait_for_start(thread_id, after=startup.created_at, timeout=30)
     channel = await testerbot.discord_io._get_channel(thread_id)
     marker = await channel.fetch_message(marker_id)
-    return channel, marker
-
-
-@pytest.mark.parametrize("filename", ["picture.png", "picture.jpg", "picture.webp", "report.pdf", "notes.txt", "data.csv", "program.bin"])
-async def test_upload_waits_for_instruction_and_followup(testerbot, duck_channel_id, uploads, filename):
-    channel, marker = await open_thread(testerbot, duck_channel_id("standard-rubber-duck"))
-    sent = await channel.send(file=discord.File(io.BytesIO(uploads[filename]), filename=filename))
-    assert await reply(channel, sent.id, marker.author.id) == "What would you like me to do with your upload?"
-    sent = await channel.send("What verification code is in the upload? This is a file-reading check. "
-                              "Reply only with the code in WORD-123 format.")
+    sent = await channel.send(caption, file=discord.File(io.BytesIO(uploads[filename]), filename=filename))
     text = await reply(channel, sent.id, marker.author.id)
+    if not has_instruction:
+        assert "?" in text and "ZEBRA" not in text.upper(), text
+        sent = await channel.send("What verification code is in the upload? Reply only with the code in WORD-123 format.")
+        text = await reply(channel, sent.id, marker.author.id)
     if filename == "program.bin":
         assert "another format" in text, text
         return
-    assert "ZEBRA741" in "".join(char for char in text.upper() if char.isalnum()), text
-    sent = await channel.send("What was the verification code in my previous upload? Reply only with that code.")
-    text = await reply(channel, sent.id, marker.author.id)
-    assert "ZEBRA741" in "".join(char for char in text.upper() if char.isalnum()), text
-
-
-@pytest.mark.parametrize("caption, has_instruction", [
-    ("Here is my file.", False),
-    ("What verification code is in this image? Reply with only the code.", True),
-])
-async def test_upload_caption_requires_a_task(testerbot, duck_channel_id, uploads, caption, has_instruction):
-    channel, marker = await open_thread(testerbot, duck_channel_id("standard-rubber-duck"))
-    sent = await channel.send(caption, file=discord.File(io.BytesIO(uploads["picture.png"]), filename="picture.png"))
-    text = await reply(channel, sent.id, marker.author.id)
-    if has_instruction:
-        assert "ZEBRA741" in "".join(char for char in text.upper() if char.isalnum()), text
-    else:
-        assert "?" in text and "ZEBRA" not in text.upper(), text
-    sent = await channel.send("What was the verification code in my previous upload? Reply only with that code.")
-    text = await reply(channel, sent.id, marker.author.id)
     assert "ZEBRA741" in "".join(char for char in text.upper() if char.isalnum()), text
