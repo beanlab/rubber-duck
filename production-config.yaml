@@ -22,9 +22,19 @@ cache_cleanup_settings:
   cleanup_hour: 5
   cleanup_minute: 0
 
+duck-factories:
+  standard-duck-factory:
+    builder: src.workflows.standard_duck.standard_duck_workflow:StandardDuckWorkflow
+  stats-duck-factory:
+    builder: src.workflows.stats_duck.stats_duck_workflow:StatsDuckWorkflow
+  conversation-review-factory:
+    builder: src.workflows.conversation_review.conversation_review_workflow:ConversationReviewWorkflow
+  registration-factory:
+    builder: src.workflows.registration.registration_workflow:RegistrationWorkflow
+
 ducks:
   standard-rubber-duck:
-    builder: src.workflows.standard_duck.standard_duck_workflow:StandardDuckWorkflow
+    duck-factory: standard-duck-factory
     settings:
       agent:
         name: RubberDuck
@@ -34,7 +44,7 @@ ducks:
         reasoning: low
         tools: []
   stats-duck:
-    builder: src.workflows.stats_duck.stats_duck_workflow:StatsDuckWorkflow
+    duck-factory: stats-duck-factory
     settings:
       agent:
         name: stats_duck
@@ -53,7 +63,7 @@ servers:
         channel_id: 1296158078017736725
         timeout: 300
         duck:
-          builder: src.workflows.conversation_review.conversation_review_workflow:ConversationReviewWorkflow
+          duck-factory: conversation-review-factory
           settings:
             target_channel_ids:
               - 1457781730202095616
@@ -66,7 +76,7 @@ servers:
         channel_id: 1399777118380097648
         timeout: 600
         duck:
-          builder: src.workflows.registration.registration_workflow:RegistrationWorkflow
+          duck-factory: registration-factory
           settings:
             authenticated_user_role_name: Student
             ta_channel_id: 1413242197398126613
@@ -94,7 +104,7 @@ servers:
         channel_id: 1327385245036838912
         timeout: 300
         duck:
-          builder: src.workflows.conversation_review.conversation_review_workflow:ConversationReviewWorkflow
+          duck-factory: conversation-review-factory
           settings:
             target_channel_ids:
               - 1195490291134779502
@@ -106,7 +116,7 @@ servers:
         channel_id: 1399788047981351042
         timeout: 600
         duck:
-          builder: src.workflows.registration.registration_workflow:RegistrationWorkflow
+          duck-factory: registration-factory
           settings:
             authenticated_user_role_name: Student
             roles:
@@ -121,7 +131,7 @@ servers:
       register:
         channel_id: 1455309626378813470
         duck:
-          builder: src.workflows.registration.registration_workflow:RegistrationWorkflow
+          duck-factory: registration-factory
           settings:
             authenticated_user_role_name: Student
             roles:
@@ -134,7 +144,7 @@ servers:
         channel_id: 1329934513333338244
         timeout: 300
         duck:
-          builder: src.workflows.conversation_review.conversation_review_workflow:ConversationReviewWorkflow
+          duck-factory: conversation-review-factory
           settings:
             target_channel_ids:
               - 1497345204225577131
@@ -150,7 +160,7 @@ servers:
         channel_id: 1407761075226542120
         timeout: 300
         duck:
-          builder: src.workflows.registration.registration_workflow:RegistrationWorkflow
+          duck-factory: registration-factory
           settings:
             authenticated_user_role_name: student
             ta_channel_id: 1413242407566315550
@@ -163,7 +173,7 @@ servers:
         channel_id: 1442908515147710558
         timeout: 600
         duck:
-          builder: src.workflows.conversation_review.conversation_review_workflow:ConversationReviewWorkflow
+          duck-factory: conversation-review-factory
           settings:
             target_channel_ids:
               - 1442908120488743113
@@ -180,7 +190,7 @@ servers:
         channel_id: 1371951756149260298
         timeout: 300
         duck:
-          builder: src.workflows.conversation_review.conversation_review_workflow:ConversationReviewWorkflow
+          duck-factory: conversation-review-factory
           settings:
             target_channel_ids:
               - 1371951696061661215
@@ -189,7 +199,7 @@ servers:
         channel_id: 1404899692210553033
         timeout: 600
         duck:
-          builder: src.workflows.registration.registration_workflow:RegistrationWorkflow
+          duck-factory: registration-factory
           settings:
             authenticated_user_role_name: Student
             ta_channel_id: 1371951756149260298
@@ -209,7 +219,7 @@ servers:
         channel_id: 1363949553102880869
         timeout: 300
         duck:
-          builder: src.workflows.conversation_review.conversation_review_workflow:ConversationReviewWorkflow
+          duck-factory: conversation-review-factory
           settings:
             target_channel_ids:
               - 1363949528201564170
@@ -217,7 +227,7 @@ servers:
         channel_id: 1359587713749094700
         timeout: 300
         duck:
-          builder: src.workflows.conversation_review.conversation_review_workflow:ConversationReviewWorkflow
+          duck-factory: conversation-review-factory
           settings:
             target_channel_ids:
               - 1359587525605458030
@@ -237,7 +247,7 @@ servers:
         channel_id: 1338619665789751337
         timeout: 300
         duck:
-          builder: src.workflows.conversation_review.conversation_review_workflow:ConversationReviewWorkflow
+          duck-factory: conversation-review-factory
           settings:
             target_channel_ids:
               - 1338616283671040000
@@ -249,7 +259,7 @@ servers:
         channel_id: 1379959992110546995
         timeout: 600
         duck:
-          builder: src.workflows.registration.registration_workflow:RegistrationWorkflow
+          duck-factory: registration-factory
           settings:
             authenticated_user_role_name: I-passed-registration
             ta_channel_id: 1379965339428720700

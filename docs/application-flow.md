@@ -50,13 +50,15 @@ poetry run python -m src.main --config path/to/config.yaml
 shared services: SQL session, `ResponsesAPI`, `DiscordBot`, metrics, saved-thread
 storage, and configured Python execution containers.
 
-Ducks are constructed through `builder: module:function`. The main wiring
-supports named ducks and inline channel definitions; each builder receives
-messaging, metrics, responses, containers, SQL, tool configuration, and the shared
-feedback manager. Configured channel IDs map to the resulting duck instances.
-Conversation-review definitions also specify `target_channel_ids`. Startup
-constructs a persistent SQL-backed queue for each target entry channel and passes
-those queues to the feedback manager.
+The `duck-factories` section maps YAML factory names to `builder: module:object`
+paths. Named ducks and inline channel definitions select a factory with
+`duck-factory` and provide their own settings. Startup resolves the registry once
+into a dictionary keyed by the YAML factory names; each factory's `build` method
+receives messaging, metrics, responses, containers, SQL, tool configuration, and
+the shared feedback manager. Configured channel IDs map to the resulting duck
+instances. Conversation-review definitions also specify `target_channel_ids`.
+Startup constructs a persistent SQL-backed queue for each target entry channel and
+passes those queues to the feedback manager.
 
 The app then constructs `SetupConversationThread`, `DuckOrchestrator`, command
 handlers, and the SQL-backed Quest workflow manager. `RubberDuckApp` receives the

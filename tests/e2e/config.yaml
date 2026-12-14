@@ -12,6 +12,9 @@ containers:
       - source: datasets/
         target: /home/sandbox/datasets/
 
+duck-factories:
+  $include: "../../production-config.yaml@$.duck-factories"
+
 ducks:
   standard-rubber-duck:
     $include: "../../production-config.yaml@$.ducks.standard-rubber-duck"

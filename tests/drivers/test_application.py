@@ -36,7 +36,7 @@ async def test_production_builder(test_app, monkeypatch):
         settings.clear()
         return SimpleNamespace(name=name)
 
-    monkeypatch.setattr("src.workflows.standard_duck.standard_duck_workflow.build", builder)
+    monkeypatch.setattr("src.workflows.standard_duck.standard_duck_workflow.StandardDuckWorkflow.build", builder)
     definition = deepcopy(test_app.config["ducks"]["standard-rubber-duck"])
     duck = build_duck(test_app, "standard-rubber-duck")
     assert test_app.ducks[10] is duck

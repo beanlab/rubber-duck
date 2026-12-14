@@ -105,9 +105,13 @@ class AgentConversationSettings(TypedDict):
     file_type_ext: list[str]
 
 
-class DuckConfig(TypedDict):
+class DuckFactoryConfig(TypedDict):
     builder: str  # module:class path to a DuckFactory
-    settings: dict  # specific settings for the duck
+
+
+class DuckConfig(TypedDict):
+    duck_factory: str
+    settings: dict
 
 
 class ChannelConfig(TypedDict):
@@ -194,6 +198,7 @@ ToolConfig = ContainerTool
 
 
 class Config(TypedDict):
+    duck_factories: NotRequired[dict[str, DuckFactoryConfig]]  # YAML key: duck-factories
     ducks: dict[DUCK_NAME, DuckConfig]
     servers: dict[str, ServerConfig]
     sql: SQLConfig

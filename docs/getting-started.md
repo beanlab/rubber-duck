@@ -82,9 +82,10 @@ Before you begin, you'll need:
       mkdir -p local-testing-configs
       cp local-config-example.yaml local-testing-configs/local_<name>_config.yaml
       ```
-    - Keep the same top-level structure used by production config (`sql`, `containers`, `tools`, `ducks`, `servers`,
+    - Keep the same top-level structure used by production config (`sql`, `containers`, `tools`, `duck-factories`, `ducks`, `servers`,
       `admin_settings`, etc.).
     - Use includes from `local-config-example.yaml` so your local file mirrors production structure:
+      - `duck-factories`: include from `production-config.yaml@$.duck-factories`
       - `ducks`: include from `production-config.yaml@$.ducks`
       - `cache_cleanup_settings` (optional, cleanup schedule): include from `production-config.yaml@$.cache_cleanup_settings`
       - `agents_as_tools`: include from `production-config.yaml@$.agents_as_tools`
