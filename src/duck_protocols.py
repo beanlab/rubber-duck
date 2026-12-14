@@ -92,7 +92,7 @@ class DuckConversation(Protocol):
     name: str
     commands: list["Command"]
 
-    async def __call__(self, context: DuckContext) -> object: ...
+    async def __call__(self, context: DuckContext): ...
 
 
 class DuckBuilder(Protocol):
