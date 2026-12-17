@@ -1,6 +1,7 @@
 """Production Standard turns, including parity with response evaluations."""
 
 import json
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 
 import pytest
@@ -36,7 +37,12 @@ async def test_prompt_evaluation_matches_production_history(test_app, standard_d
 @pytest.mark.parametrize("answer", ["", "A useful reply."])
 async def test_returned_history_and_empty_result(test_app, standard_duck, model_responses, monkeypatch, answer):
     model_responses.append(response(answer))
-    monkeypatch.setattr(standard_duck, "_wait_message", AsyncMock(side_effect=[{"content": "A question."}, None]))
+
+    @asynccontextmanager
+    async def receive_turns(timeout):
+        yield AsyncMock(side_effect=[[{"content": "A question."}], []])
+
+    monkeypatch.setattr('src.workflows.standard_duck.standard_duck_workflow.user_turns', receive_turns)
     context = DuckContext(1, 10, 3, "<@3>", "Opener is not a question", 4, 5, 0.5)
     history = await run_in_workflow(standard_duck, context, sql_session=test_app.session)
     assert [item["role"] for item in history] == ["user", "assistant", "user", "assistant"]

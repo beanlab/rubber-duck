@@ -14,7 +14,7 @@ from ...duck_protocols import DuckContext, DuckConversation, MessageHandler, Met
 from ...gen_ai.ai_responses import AIResponse, Agent, GenAIException, ResponsesAPI
 from ...utils.config_types import HistoryType
 from ...utils.logger import duck_logger
-from ...utils.message_utils import prepare_message, remove_file_inputs, wait_for_message
+from ...utils.message_utils import prepare_user_turn, remove_file_inputs, user_turns
 from ...utils.python_exec_container import PythonExecContainer
 
 if TYPE_CHECKING:
@@ -219,7 +219,6 @@ class StatsDuckWorkflow:
             record_usage: Callable,
             record_message: Callable,
             record_stats_cache_event: Callable[[int, str, bool], Awaitable[None]],
-            wait_message: Callable = wait_for_message,
     ):
         self.name = name
         self._introduction = introduction
@@ -230,7 +229,6 @@ class StatsDuckWorkflow:
         self._clarification_agent = clarification_agent
         self._sandbox = sandbox
         self._message_handler = message_handler
-        self._wait_message = step(wait_message)
         self._record_message = step(record_message)
         self._record_usage = step(record_usage)
         self._record_stats_cache_event = step(record_stats_cache_event)
@@ -569,62 +567,66 @@ class StatsDuckWorkflow:
         history: list[HistoryType] = []
         await self._message_handler.send_text(context.thread_id, self._introduction)
 
-        while True:
-            message = await self._wait_message(context.timeout)
-            if message is None:
-                return history
+        async with user_turns(context.timeout) as receive:
+            while True:
+                messages = await receive()
+                if not messages:
+                    return history
 
-            user_message = prepare_message(message)
-            await self._record_message(
-                context.guild_id,
-                context.conversation_id,
-                context.author_id,
-                "message",
-                json.dumps(message if message.get("files") else user_message),
-            )
-            history.append(EasyInputMessage.model_validate(
-                {"role": "user", "content": user_message, "type": "message"}
-            ).model_dump(exclude_none=True))
+                for message in messages:
+                    await self._record_message(
+                        context.guild_id,
+                        context.conversation_id,
+                        context.author_id,
+                        "message",
+                        json.dumps(message if message.get("files") else message["content"]),
+                    )
 
-            if message.get("files") and not message["content"].strip():
-                question = "What would you like me to do with your upload?"
-                await self._message_handler.send_text(context.thread_id, question)
-                history.append(EasyInputMessage(role="assistant", content=question, type="message").model_dump())
-                await self._record_message(context.guild_id, context.conversation_id, context.author_id,
-                                           "assistant", json.dumps(question))
-                continue
+                history.append(EasyInputMessage.model_validate(
+                    {"role": "user", "content": prepare_user_turn(messages), "type": "message"}
+                ).model_dump(exclude_none=True))
 
-            async with self._message_handler.typing(context.thread_id):
-                try:
-                    decision = await self._decide(context, history)
-                except GenAIException as error:
-                    if not isinstance(error.exception, BadRequestError) or not remove_file_inputs(history):
-                        raise
-                    await self._message_handler.send_text(context.thread_id,
-                        "I couldn't process that upload. Please try another format or paste its relevant contents.")
+                if any(message.get("files") for message in messages) and not any(
+                    message["content"].strip() for message in messages
+                ):
+                    question = "What would you like me to do with your upload?"
+                    await self._message_handler.send_text(context.thread_id, question)
+                    history.append(EasyInputMessage(role="assistant", content=question, type="message").model_dump())
+                    await self._record_message(context.guild_id, context.conversation_id, context.author_id,
+                                               "assistant", json.dumps(question))
                     continue
 
-                if decision["analysis_requested"]:
-                    order = await self._order_from_menu(
-                        context,
-                        decision["analysis_description"] or "",
-                    )
-                    key = as_stable_key(order)
-                    results = await self._fulfill_order_with_cache_logging(
-                        context,
-                        order,
-                        key,
-                    )
-                    await self._send_results(context, results)
-                    history.extend(format_results_as_history(results))
+                async with self._message_handler.typing(context.thread_id):
+                    try:
+                        decision = await self._decide(context, history)
+                    except GenAIException as error:
+                        if not isinstance(error.exception, BadRequestError) or not remove_file_inputs(history):
+                            raise
+                        await self._message_handler.send_text(context.thread_id,
+                            "I couldn't process that upload. Please try another format or paste its relevant contents.")
+                        continue
 
-                else:
-                    response = await self._help_user_towards_a_decision(
-                        context,
-                        history,
-                        decision["missing_information"] or "the requested analysis",
-                    )
-                    history.extend(response["outputs"])
+                    if decision["analysis_requested"]:
+                        order = await self._order_from_menu(
+                            context,
+                            decision["analysis_description"] or "",
+                        )
+                        key = as_stable_key(order)
+                        results = await self._fulfill_order_with_cache_logging(
+                            context,
+                            order,
+                            key,
+                        )
+                        await self._send_results(context, results)
+                        history.extend(format_results_as_history(results))
+
+                    else:
+                        response = await self._help_user_towards_a_decision(
+                            context,
+                            history,
+                            decision["missing_information"] or "the requested analysis",
+                        )
+                        history.extend(response["outputs"])
 
 
 def build_stats_agent(settings: dict[str, Any]) -> Agent:

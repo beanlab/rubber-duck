@@ -129,6 +129,10 @@ class DiscordBot(discord.Client):
 
         await self._rubber_duck.route_message(as_message(message))
 
+    async def on_raw_typing(self, payload: discord.RawTypingEvent):
+        if self._rubber_duck is not None and payload.user_id != self.user.id:
+            await self._rubber_duck.route_typing(payload.channel_id, payload.user_id)
+
     async def on_reaction_add(self, reaction: discord.Reaction, user: discord.User):
         # Ignore messages from the bot itself
         if user.id == self.user.id:

@@ -24,8 +24,16 @@ def upload(name):
 
 def test_uploads_use_discord_references():
     image, file = upload("picture.png"), upload("anything.bin")
-    assert message_utils.prepare_message({"content": "Hello"}) == "Hello"
-    assert message_utils.prepare_message({"content": "Read this", "files": [image, file]}) == [
+    assert message_utils.prepare_user_turn([{"content": "First"}, {"content": "Second"}]) == "First\n\nSecond"
+    batch = message_utils.prepare_user_turn([
+        {"content": "Read this", "files": [image]}, {"content": "And this", "files": [file]},
+    ])
+    assert batch[0] == {"type": "input_text", "text": "Read this\n\nAnd this"}
+    assert [part.get("image_url", part.get("file_url")) for part in batch if part["type"] != "input_text"] == [
+        image["url"], file["url"],
+    ]
+    assert message_utils.prepare_user_turn([{"content": "Hello"}]) == "Hello"
+    assert message_utils.prepare_user_turn([{"content": "Read this", "files": [image, file]}]) == [
         {"type": "input_text", "text": "Read this"},
         {"type": "input_text", "text": "Uploaded file: picture.png"},
         {"type": "input_image", "image_url": image["url"], "detail": "auto"},

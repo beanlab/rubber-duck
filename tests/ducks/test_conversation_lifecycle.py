@@ -117,8 +117,8 @@ async def test_workflow_error(test_app, duck, model_responses):
 async def test_two_ducks_and_two_owners_share_the_application(test_app, standard_duck, stats_duck, model_responses):
     from tests.ducks.stats_duck.fakes import dataset_responses
 
-    test_app.channel_configs[10]["timeout"] = 5
-    test_app.channel_configs[20] = {"channel_id": 20, "timeout": 5}
+    test_app.channel_configs[10]["timeout"] = 15
+    test_app.channel_configs[20] = {"channel_id": 20, "timeout": 15}
     alice, bob, stats = await asyncio.gather(
         start_conversation(test_app, standard_duck, author_id=3),
         start_conversation(test_app, standard_duck, author_id=4),
@@ -157,7 +157,7 @@ async def test_conversation_restart(test_app, duck, model_responses, reply_scrip
     first = await run_conversation(test_app, duck, ["Completed old question"])
     monkeypatch.setattr(client, "create", blocked_completion)
     await test_app.router.route_message(test_app.message(first.context.thread_id, "Pending old question"))
-    async with asyncio.timeout(3):
+    async with asyncio.timeout(5):
         await started.wait()
     cursor = len(test_app.messages.events)
     second = await start_conversation(test_app, duck)

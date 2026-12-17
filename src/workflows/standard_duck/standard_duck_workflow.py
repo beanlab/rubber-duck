@@ -9,7 +9,7 @@ from quest import step
 from ...gen_ai.ai_responses import AIResponse, Agent, GenAIException, ResponsesAPI
 from ...duck_protocols import DuckContext, DuckConversation, MessageHandler, MetricsHandler
 from ...utils.config_types import HistoryType
-from ...utils.message_utils import prepare_message, remove_file_inputs, wait_for_message
+from ...utils.message_utils import prepare_user_turn, remove_file_inputs, user_turns
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -66,13 +66,11 @@ class StandardDuckWorkflow:
             record_message: Callable,
             record_usage: Callable,
             send_message: Callable,
-            wait_message: Callable = wait_for_message,
     ):
         self.name = name
         self.tool_caches = []
         self._agent = agent
         self._responses_api = responses_api
-        self._wait_message = step(wait_message)
         self._typing = typing
         self._record_message = step(record_message)
         self._record_usage = step(record_usage)
@@ -111,7 +109,7 @@ class StandardDuckWorkflow:
     async def __call__(self, context: DuckContext):
         greeting = "Hello! How can I help you today?"
         await self._send_message(context.thread_id, greeting)
-        
+
         history: list[HistoryType] = [
             EasyInputMessage(
                 role="user",
@@ -126,61 +124,63 @@ class StandardDuckWorkflow:
         ]
 
         notify_retry = self._retry_notifier(context)
-        while True:
-            message = await self._wait_message(context.timeout)
-            if message is None:
-                return history
+        async with user_turns(context.timeout) as receive:
+            while True:
+                messages = await receive()
+                if not messages:
+                    return history
 
-            user_message = prepare_message(message)
-            await self._record_message(
-                context.guild_id,
-                context.conversation_id,
-                context.author_id,
-                "message",
-                json.dumps(message if message.get("files") else user_message),
-            )
-            history.append(
-                EasyInputMessage.model_validate(
-                    {"role": "user", "content": user_message, "type": "message"}
-                ).model_dump(exclude_none=True)
-            )
+                for message in messages:
+                    await self._record_message(
+                        context.guild_id,
+                        context.conversation_id,
+                        context.author_id,
+                        "message",
+                        json.dumps(message if message.get("files") else message["content"]),
+                    )
 
-            if message.get("files") and not message["content"].strip():
-                question = "What would you like me to do with your upload?"
-                await self._send_message(context.thread_id, question)
-                history.append(EasyInputMessage(role="assistant", content=question, type="message").model_dump())
-                await self._record_message(context.guild_id, context.conversation_id, context.author_id,
-                                           "assistant", json.dumps(question))
-                continue
-            
-            async with self._typing(context.thread_id):
-                try:
-                    response = await self._responses_api.run_agent_turn(self._agent, history, notify_retry)
-                except GenAIException as error:
-                    if not isinstance(error.exception, BadRequestError) or not remove_file_inputs(history):
-                        raise
-                    await self._send_message(context.thread_id,
-                        "I couldn't process that upload. Please try another format or paste its relevant contents.")
-                    continue
-
-            await self._record_response(context, response)
-            history.extend(response["outputs"])
-
-            if response["usage"]:
-                await self._record_usage(
-                    context.guild_id,
-                    context.parent_channel_id,
-                    context.conversation_id,
-                    context.author_id,
-                    response["usage"]["model"],
-                    response["usage"]["input_tokens"],
-                    response["usage"]["output_tokens"],
-                    response["usage"]["cached_tokens"],
-                    response["usage"]["reasoning_tokens"],
+                history.append(
+                    EasyInputMessage.model_validate(
+                        {"role": "user", "content": prepare_user_turn(messages), "type": "message"}
+                    ).model_dump(exclude_none=True)
                 )
 
-            result = response["result"]
-            if result:
-                await self._send_message(context.thread_id, str(result))
+                if any(message.get("files") for message in messages) and not any(
+                    message["content"].strip() for message in messages
+                ):
+                    question = "What would you like me to do with your upload?"
+                    await self._send_message(context.thread_id, question)
+                    history.append(EasyInputMessage(role="assistant", content=question, type="message").model_dump())
+                    await self._record_message(context.guild_id, context.conversation_id, context.author_id,
+                                               "assistant", json.dumps(question))
+                    continue
 
-            
+                async with self._typing(context.thread_id):
+                    try:
+                        response = await self._responses_api.run_agent_turn(self._agent, history, notify_retry)
+                    except GenAIException as error:
+                        if not isinstance(error.exception, BadRequestError) or not remove_file_inputs(history):
+                            raise
+                        await self._send_message(context.thread_id,
+                            "I couldn't process that upload. Please try another format or paste its relevant contents.")
+                        continue
+
+                await self._record_response(context, response)
+                history.extend(response["outputs"])
+
+                if response["usage"]:
+                    await self._record_usage(
+                        context.guild_id,
+                        context.parent_channel_id,
+                        context.conversation_id,
+                        context.author_id,
+                        response["usage"]["model"],
+                        response["usage"]["input_tokens"],
+                        response["usage"]["output_tokens"],
+                        response["usage"]["cached_tokens"],
+                        response["usage"]["reasoning_tokens"],
+                    )
+
+                result = response["result"]
+                if result:
+                    await self._send_message(context.thread_id, str(result))
