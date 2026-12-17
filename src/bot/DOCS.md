@@ -5,6 +5,7 @@
 ## Operational Flow
 
 - `DiscordBot.on_message(...)` ignores bot/self messages and `//`-prefixed messages, then forwards normalized messages to `RubberDuckApp.route_message(...)`.
+- `on_raw_typing(...)` forwards typing activity; the router accepts it only from the active conversation's owner.
 - `DiscordBot.on_reaction_add(...)` forwards reaction events to `RubberDuckApp.route_reaction(...)`.
 - `on_ready(...)` announces startup in the configured admin channel.
 - Outbound calls use `send_message(...)`, `add_reaction(...)`, `typing(...)`, and `create_thread(...)`.
